@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp44"
+#define COOP_VERSION "1.3-exp45"
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -611,7 +611,7 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
      * aparecer lo pone a 0), asi cada jugador toma un punto distinto. */
     if (!r && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && pt && !IsBadReadPtr((BYTE *)pt + 0x38, 4))
         r = *(float *)((BYTE *)pt + 0x38) >= 5.0f;
-    /* y libre: si otro jugador vivo esta encima (a menos de 1,5 m), aparecer ahi deja a los dos
+    /* y libre: si otro jugador vivo esta encima (a menos de 0,5 m; en level03d los puntos estan a 0,7 m), aparecer ahi deja a los dos
      * trabados; se rechaza y el juego toma el siguiente punto */
     if (r && !orig && pt) {
         int i;
@@ -633,7 +633,7 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
                 dx = *(float *)(node + 8) - pp[0]; dz = *(float *)(node + 0x10) - pp[2];
             }
             if (g_csLogs < 200) logf_("  otro jugador %p a %.1f m del punto", a, sqrtf(dx * dx + dz * dz));
-            if (dx * dx + dz * dz < 1.5f * 1.5f) { r = 0; orig = 2; break; }
+            if (dx * dx + dz * dz < 0.5f * 0.5f) { r = 0; orig = 2; break; }
         }
     }
     if (g_csLogs < 200 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
