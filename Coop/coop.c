@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp46"
+#define COOP_VERSION "1.3-exp47"
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -1184,6 +1184,19 @@ static DWORD WINAPI key_thread(LPVOID p)
             logf_("coop %s con la tecla (se aplica en la siguiente mision)", g_enabledNow ? "ACTIVADO" : "DESACTIVADO");
         }
         was = down;
+        /* diagnostico del fin de mision (coop en red): banderas del sistema de mision
+         * (0x7ae2e0 fallida, e1 cumplida, e2 fin por red, e3 salir, e4, e5, e6; 0x7ae2e8 espera),
+         * fin pedido por el servidor (0x804a20) y estado de ronda del servidor (0x804ac0) */
+        if (g_log && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+            static BYTE lastF[7]; static DWORD lastR, lastS; static int init;
+            BYTE f[7]; DWORD r = *(BYTE *)0x804a20, st = *(DWORD *)0x804ac0;
+            memcpy(f, (void *)0x7ae2e0, 7);
+            if (!init || memcmp(f, lastF, 7) || r != lastR || st != lastS) {
+                logf_("fin de mision: fallida %d cumplida %d red %d salir %d e4 %d e5 %d e6 %d espera %.1f; servidor: fin pedido %lu, estado ronda %lu",
+                      f[0], f[1], f[2], f[3], f[4], f[5], f[6], *(float *)0x7ae2e8, r, st);
+                memcpy(lastF, f, 7); lastR = r; lastS = st; init = 1;
+            }
+        }
         {
             static int was10;
             int d10 = GetAsyncKeyState(VK_F10) & 0x8000;
