@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp51** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp53**.
+Última prueba: **v1.3-exp51** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp54**.
 
 ## Funciona
 
@@ -32,7 +32,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 32. Al volver a unirse tras un cambio de misión, el jugador 2 apareció encima del jugador 1 y quedó trabado un momento; se destrabó solo.
 33. **El jugador 2 se desconecta solo** a mitad de misión (level06a, exp50): vuelve al menú sin que nadie lo saque, justo después del aviso `Anim 'unknown' not found`.
 34. **Muros invisibles entre zonas**: a mitad de cada mapa (o cada cierta distancia) hay barreras invisibles que solo se pueden cruzar cuando todos los jugadores están juntos (como en el coop local, para no separarse). Hay que quitarlas en online: con varios jugadores corta la fluidez para moverse por el mapa.
-*exp53 (34 y 35): las zonas de activación de Snipe (VolumeTrigger, 0x594c40) tienen un tipo en +0x40: 0 = algún jugador dentro, 1 = todos los jugadores vivos dentro. En coop en red, el tipo 1 se trata como tipo 0, y el registro anota cada zona "todos los jugadores" que se activa. Falta probar si los muros invisibles son estas zonas y qué pasa con la granada del escondite.*
+*exp53 (34 y 35): las zonas de activación de Snipe (VolumeTrigger, 0x594c40) tienen un tipo en +0x40: 0 = algún jugador dentro, 1 = todos los jugadores vivos dentro. En coop en red, el tipo 1 se trata como tipo 0, y el registro anota cada zona "todos los jugadores" que se activa. Los muros invisibles no son estas zonas (exp53: un jugador solo oye "I think I should wait here" y no pasa). Son triggers de proximidad (ProximityTrigger, 0x593580): con +0x34 = 0 exigen que todos los jugadores vivos estén juntos (cada pareja a menos del radio de +0x2c). exp54 omite esa exigencia en coop en red. Falta probar los muros y la granada del escondite.*
 35. **Zonas que exigen a todos los jugadores** (Abandonar la plaza): para terminar hay que esconderse en un agujero donde solo caben 2. Con 4 jugadores vivos es imposible, porque el juego exige que todos los jugadores vivos estén dentro. Funciona si los demás no cuentan: en exp51, tras sacar a un jugador de la partida (1 menos) y matar a otro con F11, los 2 escondidos completaron la misión. Hay que cambiar la condición en online (por ejemplo: basta con 1 o 2 jugadores dentro). Probablemente es el mismo mecanismo que los muros invisibles (34). Ojo: en la campaña y en el coop de consola hay un evento con guion que hace fallar la misión (una granada hace explotar el escondite) si no están todos dentro. La regla nueva tiene que evitar ese evento con los jugadores que no caben (por ejemplo, contar como "todos" solo a los que caben, o a los que están cerca del escondite).
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
 25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.

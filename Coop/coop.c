@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp53"
+#define COOP_VERSION "1.3-exp54"
 static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -883,6 +883,33 @@ static void __fastcall hkVTrig(void *self, void *unused, int fire)
     oVTrig(self, unused, fire);
 }
 
+/* 0x593580 Snipe ProximityTrigger::Actualizar (thiscall, sin argumentos). Si +0x34 == 0 exige
+ * que TODOS los jugadores vivos esten juntos (cada pareja a menos del radio de +0x2c) antes de
+ * mirar su condicion (+0x38); asi funcionan los muros invisibles del coop ("I think I should
+ * wait here"). En coop en red se omite esa exigencia (+0x34 = 1 durante la llamada). +0x30 =
+ * activado. */
+typedef void (__fastcall *PFN_PTRIG)(void *, void *);
+static PFN_PTRIG oPTrig;
+static int g_ptLogs;
+static void __fastcall hkPTrig(void *self, void *unused)
+{
+    BYTE *t = (BYTE *)self;
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && t && !IsBadWritePtr(t + 0x30, 8)
+        && *(DWORD *)(t + 0x34) == 0) {
+        BYTE before = t[0x30];
+        *(DWORD *)(t + 0x34) = 1;
+        oPTrig(self, unused);
+        *(DWORD *)(t + 0x34) = 0;
+        if (t[0x30] != before && g_ptLogs < 200) {
+            g_ptLogs++;
+            logf_("zona \"jugadores juntos\" %p (radio %.1f, tipo %ld): %s sin exigir que esten juntos",
+                  self, *(float *)(t + 0x2c), *(long *)(t + 0x38), t[0x30] ? "ACTIVADA" : "desactivada");
+        }
+        return;
+    }
+    oPTrig(self, unused);
+}
+
 static void __fastcall hkLocalUpd(void *self, void *unused)
 {
     int prev = g_curLocal;
@@ -1367,6 +1394,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eV[] = {0x83, 0xec, 0x14, 0x53, 0x55, 0x56};
                     oVTrig = (PFN_VTRIG)detour(0x594c40, (void *)hkVTrig, 6, eV);
+                }
+                {
+                    static const BYTE eX[] = {0x83, 0xec, 0x20, 0x56, 0x8b, 0xf1};
+                    oPTrig = (PFN_PTRIG)detour(0x593580, (void *)hkPTrig, 6, eX);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
