@@ -48,6 +48,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 12. **Acción bloqueada**: no se puede cargar al compañero herido (es esencial en Karlshorst) ni plantar TNT, cargas o trampas de cable. La TNT del nivel actúa como mina de proximidad.
 13. **Reloj de misión** parado en 0. Los **tanques** no atacan: en Karlshorst el ruso apareció en otro sitio, pero no hace nada; en el Reichstag uno sigue al jugador con el cañón, pero no dispara.
 14. **Objetivos**: el texto se queda fijo en "Compass pointer: Objective 1" y la lista de objetivos sale vacía. Los textos de aviso de objetivos solo le salen al host; deben salirle también al jugador 2.
+30. **Tab (mapa)** abre el menú del modo online, igual que Escape, en vez del mapa/inteligencia de la campaña. En ese modo Tab sería la tabla de jugadores, que no está implementada.
 15. **Música de combate** (al romperse el sigilo y llegar la oleada de enemigos) no suena; solo suena el ambiente.
 27. **Cada baja suena como "objetivo completado"**, y ese sonido corta del todo la música de ambiente. Rompe la inmersión.
 
