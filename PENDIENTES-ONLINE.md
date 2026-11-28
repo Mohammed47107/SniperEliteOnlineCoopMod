@@ -18,7 +18,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - El contador de puntos coop funciona.
 - **Aparición en los puntos de la campaña** (exp41): al empezar y al reaparecer, los jugadores salen en los puntos de inicio de la misión, juntos. Probado en Karlshorst, Missing Contact y Nordsig HW Plant.
 - Los jugadores se mueven bien después de Ready.
-- **Más de 2 jugadores**: con exp51 jugaron 3 a la vez (3 copias del juego), cada uno en un punto de inicio.
+- **Más de 2 jugadores**: con exp51 jugaron 3 y 4 a la vez (varias copias del juego), cada uno en un punto de inicio.
 - **Misión fallida** (exp50): se reinicia la misma misión para los dos jugadores, como en la campaña.
 - Al reaparecer, un punto con el compañero encima se salta y se usa el siguiente (exp46: radio de 0,5 m en el mismo piso; probado en Karlshorst, level02d y French Cathedral).
 - French Cathedral (level03d) ya no pasa a deathmatch y los dos aparecen en el inicio de la misión.
@@ -32,6 +32,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 32. Al volver a unirse tras un cambio de misión, el jugador 2 apareció encima del jugador 1 y quedó trabado un momento; se destrabó solo.
 33. **El jugador 2 se desconecta solo** a mitad de misión (level06a, exp50): vuelve al menú sin que nadie lo saque, justo después del aviso `Anim 'unknown' not found`.
 34. **Muros invisibles entre zonas**: a mitad de cada mapa (o cada cierta distancia) hay barreras invisibles que solo se pueden cruzar cuando todos los jugadores están juntos (como en el coop local, para no separarse). Hay que quitarlas en online: con varios jugadores corta la fluidez para moverse por el mapa.
+35. **Zonas que exigen a todos los jugadores** (Abandonar la plaza): para terminar hay que esconderse en un agujero donde solo caben 2. Con 4 jugadores vivos es imposible, porque el juego exige que todos los jugadores vivos estén dentro. Funciona si los otros 2 están muertos esperando reaparecer (F11). Hay que cambiar la condición en online (por ejemplo: basta con 1 o 2 jugadores dentro). Probablemente es el mismo mecanismo que los muros invisibles (34).
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
 25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.
 3. **Aviso de reaparecer** ("Click and hold LMB to join the game"): hay que quitarlo. El clic para reaparecer casi nunca funciona; solo se reaparece por tiempo, y eso está bien.
