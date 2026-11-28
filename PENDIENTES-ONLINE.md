@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp41** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp44**.
+Última prueba: **v1.3-exp44** (2026-11-28).
 
 ## Funciona
 
@@ -18,13 +18,13 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - El contador de puntos coop funciona.
 - **Aparición en los puntos de la campaña** (exp41): al empezar y al reaparecer, los jugadores salen en los puntos de inicio de la misión, juntos. Probado en Karlshorst, Missing Contact y Nordsig HW Plant.
 - Los jugadores se mueven bien después de Ready.
+- Al reaparecer, un punto con el compañero encima se salta y se usa el siguiente (exp44; probado en Karlshorst y level02d).
 - Nordsig HW Plant se puede completar entera, incluidas las bombas de tiempo para destruir las puertas.
 - En Missing Contact los rusos atacan bien a los jugadores y reaccionan a las granadas.
 
 ## Errores conocidos (sin prioridad todavía)
 
 ### Jugadores
-1. **Aparición: dos jugadores en el mismo punto.** A veces un jugador reaparece encima del otro y los dos quedan trabados (sin poder desplazarse) hasta forzar otra reaparición. *exp42 descarta un punto con otro jugador vivo a menos de 1,5 m, pero leía mal la posición (+0x70 es un punto fijo, no la posición actual): en exp43 un jugador volvió a aparecer superpuesto. exp44 lee la posición real. Falta probar.*
 2. **Inmóviles al empezar**: en exp41 ya no pasó (probablemente era la aparición fuera del mapa). Falta confirmarlo en Missing Contact y Meet the Courier.
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
 25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.
