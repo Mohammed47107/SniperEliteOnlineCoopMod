@@ -54,6 +54,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 ### Flujo de partida
 17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant).
 28. **Fin de misión sin menú** (Supply Raid, level02b): al completarla no sale el menú (cargar, estadísticas, reiniciar, continuar); el juego sigue en el nivel. El registro muestra, justo al final, que falta la animación `human_special_vehicle_rideincar_rest` (el personaje subiendo al vehículo) y un texto localizado. Seguramente el final espera a esa escena con el personaje de multijugador.
+29. **Supply Raid (level02b) no se puede completar** (exp47): un objetivo se traba y no se sabe cuál, porque la lista de objetivos sale vacía (14). La misión nunca llega a marcarse como cumplida. Único aviso del juego: `More owners than walk targets` (Snipe_ServerEntity_Event_GroupGoal.cpp), al repartir destinos a un grupo de NPC.
 18. Restart no recarga la misión; Change Map a veces se cuelga (0x4af2b0).
 19. **Cargar partida** está roto: no lleva al nivel ni al estado guardado.
 22. Al fallar la misión y elegir **Reiniciar misión**, se cae el servidor (no el juego).
@@ -62,6 +63,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 23. El **daño de la pistola** a los NPC está reducido (de cerca hacen falta 3–4 disparos, en la campaña basta 1). Probablemente son las reglas de daño del multijugador.
 
 ### Herramientas de prueba
+- Registro de **fin de misión** (exp47, con `Log=1`): cada cambio de las banderas fallida / cumplida / salir y del estado de ronda del servidor.
 - **F10** (solo con `Log=1`): volcado del jugador local y de su personaje en el registro.
 - **F11**: suicidio del jugador de esa ventana (solo coop en red).
 
