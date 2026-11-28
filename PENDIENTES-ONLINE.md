@@ -27,7 +27,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 1. **Aparición: dos jugadores en el mismo punto.** A veces un jugador reaparece encima del otro y los dos quedan trabados (sin poder desplazarse) hasta forzar otra reaparición. *exp42: un punto con otro jugador vivo a menos de 1,5 m se descarta y se usa el siguiente. Falta probar.*
 2. **Inmóviles al empezar**: en exp41 ya no pasó (probablemente era la aparición fuera del mapa). Falta confirmarlo en Missing Contact y Meet the Courier.
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
-25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones).
+25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.
 3. **Aviso de reaparecer** ("Click and hold LMB to join the game"): hay que quitarlo. El clic para reaparecer casi nunca funciona; solo se reaparece por tiempo, y eso está bien.
 4. **Inventario entre sub-misiones**: en la campaña se conserva dentro de la misma operación y solo se reinicia al cambiar de operación. En online cada misión empieza con el equipo completo.
 5. **Objetos recogidos**: al morir se pierden. Es una preferencia, no un error.
@@ -53,6 +53,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 
 ### Flujo de partida
 17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant).
+28. **Fin de misión sin menú** (Supply Raid, level02b): al completarla no sale el menú (cargar, estadísticas, reiniciar, continuar); el juego sigue en el nivel. El registro muestra, justo al final, que falta la animación `human_special_vehicle_rideincar_rest` (el personaje subiendo al vehículo) y un texto localizado. Seguramente el final espera a esa escena con el personaje de multijugador.
 18. Restart no recarga la misión; Change Map a veces se cuelga (0x4af2b0).
 19. **Cargar partida** está roto: no lleva al nivel ni al estado guardado.
 22. Al fallar la misión y elegir **Reiniciar misión**, se cae el servidor (no el juego).
