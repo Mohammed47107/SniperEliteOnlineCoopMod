@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp45"
+#define COOP_VERSION "1.3-exp46"
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -618,7 +618,7 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
         float *pp = (float *)((BYTE *)pt + 0x10);
         for (i = 0; i < 8; i++) {
             BYTE *a = (BYTE *)g_pActors[i];
-            float dx, dz;
+            float dx, dz, dy;
             if (!a || a == (BYTE *)actor || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8) continue;
             if (*(int *)(a + 0x2e0) != 2) continue;
             /* posicion actual: base virtual (actor+4 -> tabla, entrada +8) -> objeto en +0xc,
@@ -631,8 +631,11 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
                 node = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc);
                 if (!node || IsBadReadPtr(node + 8, 12)) continue;
                 dx = *(float *)(node + 8) - pp[0]; dz = *(float *)(node + 0x10) - pp[2];
+                dy = *(float *)(node + 0xc) - pp[1];
             }
-            if (g_csLogs < 200) logf_("  otro jugador %p a %.1f m del punto", a, sqrtf(dx * dx + dz * dz));
+            /* en otro piso (mas de 2 m por encima o por debajo) no estorba */
+            if (dy > 2.0f || dy < -2.0f) continue;
+            if (g_csLogs < 200) logf_("  otro jugador %p a %.1f m del punto (altura %+.1f m)", a, sqrtf(dx * dx + dz * dz), dy);
             if (dx * dx + dz * dz < 0.5f * 0.5f) { r = 0; orig = 2; break; }
         }
     }

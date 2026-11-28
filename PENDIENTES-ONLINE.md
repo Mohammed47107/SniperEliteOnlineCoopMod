@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp44** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp45**.
+Última prueba: **v1.3-exp44** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp46** (radio de ocupado 0,5 m; un jugador a más de 2 m de altura, en otro piso, no cuenta).
 
 ## Funciona
 
