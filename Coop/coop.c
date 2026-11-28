@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp59"
+#define COOP_VERSION "1.3-exp60"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
@@ -1409,6 +1409,51 @@ static void wp_dump(void)
     memset(g_wp, 0, sizeof g_wp); g_wpOver = 0;
 }
 
+/* 0x633c50 = resolver colisiones de un cuerpo (cdecl). Al juntar candidatos deja la caja de la
+ * consulta en 0x819040 (x min/max, y min/max, z min/max), los objetos dinamicos en 0x819060
+ * (cuenta 0x819490) y las piezas estaticas en 0x819268 (cuenta 0x819494; caja en +0x38).
+ * Diagnostico del muro de coop: mientras F7 este activo, se anota cada candidato nuevo cuya
+ * consulta cruce la Z de F7 (la del jugador al activarlo). */
+typedef int (__cdecl *PFN_COLL)(void *);
+static PFN_COLL oColl;
+static volatile LONG g_collOn;
+static float g_collZ;
+static void *g_collSeen[256];
+static int __cdecl hkColl(void *body)
+{
+    int r = oColl(body);
+    if (g_collOn) {
+        float *q = (float *)0x819040;
+        if (q[4] <= g_collZ + 1.5f && q[5] >= g_collZ - 1.5f) {
+            int i, n;
+            n = *(int *)0x819494; if (n > 128) n = 128;
+            for (i = 0; i < n; i++) {
+                BYTE *o = *(BYTE **)(0x819268 + i * 4);
+                int k;
+                if (!o || IsBadReadPtr(o, 0x50)) continue;
+                for (k = 0; k < 256 && g_collSeen[k] && g_collSeen[k] != o; k++) ;
+                if (k == 256 || g_collSeen[k]) continue;
+                g_collSeen[k] = o;
+                logf_("F7: pieza estatica %p (vtabla %08lx) caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f) [cuerpo %p]", o, *(DWORD *)o,
+                      ((float *)(o + 0x38))[0], ((float *)(o + 0x38))[1], ((float *)(o + 0x38))[2], ((float *)(o + 0x38))[3],
+                      ((float *)(o + 0x38))[4], ((float *)(o + 0x38))[5], body);
+            }
+            n = *(int *)0x819490; if (n > 128) n = 128;
+            for (i = 0; i < n; i++) {
+                BYTE *o = *(BYTE **)(0x819060 + i * 4);
+                int k;
+                if (!o || IsBadReadPtr(o, 0x58)) continue;
+                for (k = 0; k < 256 && g_collSeen[k] && g_collSeen[k] != o; k++) ;
+                if (k == 256 || g_collSeen[k]) continue;
+                g_collSeen[k] = o;
+                logf_("F7: objeto dinamico %p (vtabla %08lx, id %08lx, banderas %08lx) [cuerpo %p]", o, *(DWORD *)o,
+                      *(DWORD *)(o + 4), *(DWORD *)(o + 0x54), body);
+            }
+        }
+    }
+    return r;
+}
+
 static DWORD WINAPI key_thread(LPVOID p)
 {
     int was = 0;
@@ -1436,6 +1481,35 @@ static DWORD WINAPI key_thread(LPVOID p)
                       f[0], f[1], f[2], f[3], f[4], f[5], f[6], *(float *)0x7ae2e8, r, st);
                 memcpy(lastF, f, 7); lastR = r; lastS = st; init = 1;
             }
+        }
+        {
+            static int was7;
+            int d7 = GetAsyncKeyState(VK_F7) & 0x8000;
+            if (g_log && d7 && !was7 && pid == GetCurrentProcessId()) {
+                MessageBeep(g_collOn ? MB_ICONHAND : MB_OK);
+                if (!g_collOn) {
+                    int k; float z = 0; BYTE *a = (BYTE *)g_lastLocal;
+                    (void)a;
+                    for (k = 0; k < 8; k++) {   /* Z del jugador mas al norte/sur no importa: el primero valido */
+                        BYTE *p = (BYTE *)g_pActors[k], *vb, *node;
+                        if (!p || IsBadReadPtr(p, 0x2e4) || *(DWORD *)p != 0x7197f8 || IsBadReadPtr(*(BYTE **)(p + 4), 12)) continue;
+                        vb = *(BYTE **)(p + 4);
+                        if (IsBadReadPtr(p + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
+                        node = *(BYTE **)(p + 4 + *(int *)(vb + 8) + 0xc);
+                        if (!node || IsBadReadPtr(node + 8, 12)) continue;
+                        logf_("F7: jugador %p en (%.1f, %.1f, %.1f)", p, *(float *)(node + 8), *(float *)(node + 0xc), *(float *)(node + 0x10));
+                        if (z == 0 || *(float *)(node + 0x10) > z) z = *(float *)(node + 0x10);
+                    }
+                    g_collZ = z;
+                    memset(g_collSeen, 0, sizeof g_collSeen);
+                    g_collOn = 1;
+                    logf_("=== F7: anotando colisiones cerca de Z %.1f ===", z);
+                } else {
+                    g_collOn = 0;
+                    logf_("=== F7: fin ===");
+                }
+            }
+            was7 = d7;
         }
         {
             static int was8;
@@ -1569,6 +1643,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eS2[] = {0x83, 0xec, 0x0c, 0x56, 0x57};
                     oPSTrig = (PFN_PSTRIG)detour(0x592f10, (void *)hkPSTrig, 5, eS2);
+                }
+                {
+                    static const BYTE eCo[] = {0x83, 0xec, 0x10, 0x55, 0x56};
+                    oColl = (PFN_COLL)detour(0x633c50, (void *)hkColl, 5, eCo);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
