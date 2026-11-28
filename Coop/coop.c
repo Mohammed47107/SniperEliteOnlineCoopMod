@@ -25,7 +25,8 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp47"
+#define COOP_VERSION "1.3-exp48"
+static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -305,6 +306,7 @@ static char __cdecl hkLoad(const char *name)
         else if (level_redirect(name, alt, sizeof alt)) { logf_("online: mapa %s -> %s", name, alt); name = alt; }
         if (strstr(name, "nvironment")) {
             memset(g_pActors, 0, sizeof g_pActors);
+            g_objFrames = 0; g_objRetried = 0;
             g_csLogs = 0;
         }
         if (strstr(name, "nvironment"))
@@ -841,12 +843,34 @@ static PFN_LOCALUPD oLocalUpd;
 /* F11 (prueba): suicidio del jugador de esta ventana. 0x606ff0 = "pedir suicidio" del cliente
  * multijugador (mensaje 0x8037 al servidor); se llama desde el hilo del juego. */
 static volatile LONG g_suicideReq;
+/* 0x4a5d80 Mision::Iniciar(mision): fija 0x757530 y carga los objetivos (0x4a5580 recoge las
+ * entidades de objetivo del nivel; el numero queda en 0x7ae2b8). Diagnostico. */
+typedef void (__cdecl *PFN_MSTART)(int);
+static PFN_MSTART oMStart;
+static void __cdecl hkMStart(int m)
+{
+    void *ra = __builtin_return_address(0);
+    oMStart(m);
+    logf_("mision iniciada: %d [desde %p] -> %ld objetivos", m, ra, *(long *)0x7ae2b8);
+}
+
 static void __fastcall hkLocalUpd(void *self, void *unused)
 {
     int prev = g_curLocal;
     if (g_suicideReq && InterlockedExchange(&g_suicideReq, 0)) {
         char ok = ((char (__cdecl *)(void))0x606ff0)();
         logf_("F11: suicidio pedido al servidor (%s)", ok ? "enviado" : "rechazado");
+    }
+    /* en red los objetivos se cargan antes de que existan las entidades del nivel y la lista
+     * queda vacia: con el jugador ya en el nivel (~2 s), se cargan otra vez (una vez por nivel) */
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !g_objRetried && ++g_objFrames > 120) {
+        long m = *(long *)0x757530;
+        g_objRetried = 1;
+        if (m >= 0 && *(long *)0x7ae2b8 == 0) {
+            ((void (__cdecl *)(int))0x4a5580)((int)m);
+            logf_("objetivos: la mision %ld tenia 0; recargados -> %ld", m, *(long *)0x7ae2b8);
+        } else
+            logf_("objetivos: mision %ld con %ld objetivos (sin recargar)", m, *(long *)0x7ae2b8);
     }
     g_curLocal = (self && !IsBadReadPtr((BYTE *)self + 0x70, 4)) ? *(int *)((BYTE *)self + 0x70) : -1;
     oLocalUpd(self, unused);
@@ -1342,6 +1366,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eT[] = {0x55, 0x56, 0x57, 0x8b, 0xf1};
                     oTele = (PFN_TELE)detour(0x56df90, (void *)hkTele, 5, eT);
+                    {
+                        static const BYTE eMs[] = {0x8b,0x44,0x24,0x04,0x83,0xf8,0xff};
+                        oMStart = (PFN_MSTART)detour(0x4a5d80, (void *)hkMStart, 7, eMs);
+                    }
                 }
             }
         }
