@@ -1,0 +1,1324 @@
+/*
+ * SniperElite.Coop.asi  -  Coop local en pantalla dividida para Sniper Elite (2005, PC Steam)
+ *
+ * Reactiva el modo cooperativo de consola que sigue dentro del ejecutable de PC:
+ *   1. Al cargar una mision desde "Single Player Game", pasa el modo de partida de 1 a 2
+ *      (2 = coop en pantalla dividida). El juego crea a los dos jugadores por si solo.
+ *   2. Da al jugador 2 su propio bloque de controles apuntando al joystick nativo
+ *      (que XInputPad alimenta con el mando). El jugador 1 sigue con teclado y raton.
+ *   3. Genera, a partir de los archivos del propio usuario, las texturas de mira de
+ *      pantalla dividida que la version de PC no incluye (mausermp/naganmp/springmp).
+ *
+ * No se distribuye ningun archivo del juego. Solo funciona con el SniperElite.exe de Steam:
+ * antes de tocar nada se comprueban los bytes de cada funcion.
+ *
+ * Compilar (MinGW 32 bits):  gcc -O2 -shared -s -o SniperElite.Coop.asi coop.c -static-libgcc
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winsock.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <share.h>
+#include "scopegen.h"
+
+#define COOP_VERSION "1.3-exp42"
+static void *g_pActors[8];   /* personajes de jugador (servidor) */
+static int g_csLogs;
+
+/* ---- Direcciones del exe de Steam ---- */
+#define ADDR_MODE_CURRENT   0x7e33b0   /* modo de partida actual (1 = un jugador, 2 = coop) */
+#define ADDR_MODE_COPY      0x7e39f8   /* copia del modo (0x7e3960 + 0x98) */
+#define ADDR_FILE_LOADER    0x440070   /* cargador general de archivos: char f(const char *nombre) */
+#define ADDR_GET_CONTROLS   0x628940   /* bloque de controles del jugador local N: DWORD *f(int N) */
+#define NUM_SLOTS           54
+
+/* ---- Configuracion ---- */
+static char g_dir[MAX_PATH], g_ini[MAX_PATH];
+static int  g_enabled = 1, g_toggleKey = VK_F9, g_log = 0;
+static int  g_p2Pad = 1;
+static int  g_autoAim = 1;      /* 0 = PC, 1 = Lock Target fuerza fijado, 2 = siempre */
+static float g_scopeRatio = 0.51f, g_scopeZoom = 1.6f;
+static int  g_scopeAtlas = 128;
+static int  g_axis[4] = {25, 24, 4, 3};
+static int  g_online = 0;
+static int  g_onlineMission = -1;
+static int  g_onlineRules = 4;
+static int  g_onlineCampaignLogic = 0;    /* [Online] LogicaCampana */            /* [Online] Reglas: 4 = coop en red, 8 = reglas de Deathmatch */         /* [Online] Mision: indice de mision de campana (-1 = no tocar) */                 /* [Online] Activado: Deathmatch en red -> coop en red (modo 4) */
+static char g_onlineLevel[32] = "level01a";   /* camara Y, camara X, mover Y, mover X (indices del motor) */
+
+static FILE *g_logf;
+static void logf_(const char *fmt, ...)
+{
+    va_list ap;
+    if (!g_log) return;
+    if (!g_logf) {
+        char p[MAX_PATH];
+        snprintf(p, sizeof p, "%sSniperElite.Coop.log", g_dir);
+        g_logf = _fsopen(p, "w", _SH_DENYWR);
+        if (!g_logf) {   /* otra copia del juego ya lo tiene abierto (prueba online en un solo PC) */
+            snprintf(p, sizeof p, "%sSniperElite.Coop.2.log", g_dir);
+            g_logf = _fsopen(p, "w", _SH_DENYWR);
+        }
+        if (!g_logf) return;
+    }
+    va_start(ap, fmt); vfprintf(g_logf, fmt, ap); va_end(ap);
+    fputc('\n', g_logf); fflush(g_logf);
+}
+
+static char *strip_val(char *v)
+{
+    char *c = strchr(v, ';'), *e;
+    if (c) *c = 0;
+    e = v + strlen(v);
+    while (e > v && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+    while (*v == ' ' || *v == '\t') v++;
+    return v;
+}
+
+static void ini_str(const char *sec, const char *key, const char *def, char *out, int n)
+{
+    char tmp[128];
+    GetPrivateProfileStringA(sec, key, def, tmp, sizeof tmp, g_ini);
+    lstrcpynA(out, strip_val(tmp), n);
+}
+
+static float ini_float(const char *sec, const char *key, float def)
+{
+    char d[32], v[64];
+    snprintf(d, sizeof d, "%g", def);
+    ini_str(sec, key, d, v, sizeof v);
+    return (float)atof(v);
+}
+
+/* ---- Botones del joystick nativo (indice del motor = 0x1c1 + n, ver XInputPad) ---- */
+static const char *g_btnNames[] = {
+    "A", "B", "X", "Y", "LB", "RB", "Back", "Start", "L3", "R3", "LT", "RT",
+    "Arriba", "Abajo", "Izquierda", "Derecha", NULL
+};
+static DWORD parse_button(const char *s)
+{
+    int i;
+    for (i = 0; g_btnNames[i]; i++) if (!_stricmp(s, g_btnNames[i])) return 0x1c1 + i;
+    return 0;   /* "Ninguno" o desconocido */
+}
+
+/* Acciones del jugador 2: nombre en el .ini, posiciones del bloque de controles, boton por defecto
+ * (distribucion de PS2). Las posiciones se averiguaron con el menu "Redefine Controls". */
+typedef struct { const char *key; int slots[3]; const char *def; const char *desc; } P2Action;
+static const P2Action g_p2Actions[] = {
+    {"Disparar",        {18, -1, -1}, "RB",        "R1: disparar"},
+    {"Mira",            {16, 36, -1}, "RT",        "R2: mira de francotirador"},
+    {"Prismaticos",     {17, -1, -1}, "LT",        "L2: prismaticos"},
+    {"FijarObjetivo",   {14, -1, -1}, "LB",        "L1: fijar objetivo"},
+    {"Accion",          { 8, 35, -1}, "Y",         "Triangulo: accion / bajar arma"},
+    {"Postura",         {10, -1, -1}, "B",         "Circulo: cambio de postura"},
+    {"UsarObjeto",      {11, -1, -1}, "A",         "Cruz: usar objeto"},
+    {"TomarObjeto",     {37, -1, -1}, "X",         "Cuadrado: tomar / soltar objeto"},
+    {"VaciarPulmon",    {39, -1, -1}, "X",         "Cuadrado: vaciar pulmon"},
+    {"Recargar",        {19, -1, -1}, "R3",        "R3: recargar"},
+    {"ApuntarGranada",  {28, 53, -1}, "L3",        "L3: apuntar granada"},
+    {"Mapa",            {20, -1, -1}, "Back",      "Select: mapa / informe"},
+    {"Pausa",           {21, -1, -1}, "Start",     "Start: pausa"},
+    {"ArmaSiguiente",   {13, -1, -1}, "Arriba",    "cruceta arriba: arma siguiente"},
+    {"ArmaAnterior",    {12, -1, -1}, "Abajo",     "cruceta abajo: arma anterior"},
+    {"ZoomMas",         {22, -1, -1}, "Arriba",    "cruceta arriba en la mira: zoom +"},
+    {"ZoomMenos",       {23, -1, -1}, "Abajo",     "cruceta abajo en la mira: zoom -"},
+    {"Inventario",      { 9, -1, -1}, "Izquierda", "abre el inventario (lo usa la macro de cruceta izq/der de XInputPad)"},
+    {"MenuObjetoAnterior",  {40, -1, -1}, "Abajo",  "dentro del inventario: objeto anterior (macro)"},
+    {"MenuObjetoSiguiente", {41, -1, -1}, "Arriba", "dentro del inventario: objeto siguiente (macro)"},
+    {NULL, {0}, NULL, NULL}
+};
+static DWORD g_p2Buttons[32];
+
+static void write_default_ini(void)
+{
+    FILE *f = fopen(g_ini, "w");
+    int i;
+    if (!f) return;
+    fprintf(f,
+        "; Sniper Elite - Coop local en pantalla dividida (SniperElite.Coop.asi v" COOP_VERSION ")\n"
+        "; Uso: con el coop activado, cualquier mision que empieces o cargues desde\n"
+        ";      \"Single Player Game\" se juega en pantalla dividida para dos jugadores.\n"
+        ";      Jugador 1 = teclado y raton (tus controles normales). Jugador 2 = mando.\n\n"
+        "[Coop]\n"
+        "Activado=1          ; 1 = las misiones se juegan en coop, 0 = un jugador normal\n"
+        "TeclaAlternar=F9    ; tecla para activar/desactivar el coop desde el menu (se aplica en la siguiente mision)\n"
+        "Log=0               ; 1 = escribir SniperElite.Coop.log para diagnosticar problemas\n\n"
+        "[Jugador2]\n"
+        "ControlesMando=1    ; 1 = el jugador 2 usa el mando (0 = comparte los controles del jugador 1)\n"
+        "; Botones: A B X Y LB RB LT RT L3 R3 Back Start Arriba Abajo Izquierda Derecha Ninguno\n");
+    for (i = 0; g_p2Actions[i].key; i++)
+        fprintf(f, "%s=%s%*s; %s\n", g_p2Actions[i].key, g_p2Actions[i].def,
+                (int)(14 - strlen(g_p2Actions[i].key) - strlen(g_p2Actions[i].def)) > 0 ?
+                (int)(14 - strlen(g_p2Actions[i].key) - strlen(g_p2Actions[i].def)) : 1, "", g_p2Actions[i].desc);
+    fprintf(f,
+        "\n[Autoapuntado]\n"
+        "Modo=2              ; 0 = como en PC (sin fijar), 1 = Lock Target (Q / L1) fija el objetivo, 2 = autoapuntado idle siempre activo (como en PS2) + Lock Target fija\n"
+        "\n[Online]\n"
+        "; EXPERIMENTAL: coop en red, cada jugador en su PC y a pantalla completa.\n"
+        "; Ambos jugadores con Activado=1 y el mismo Nivel. El anfitrion crea una partida\n"
+        "; Deathmatch (LAN o Internet) y el otro se une: se juega la mision Nivel en coop.\n"
+        "Activado=0\n"
+        "Nivel=level01a      ; mision a jugar (level01a, level01b, level02a, ...)\n"
+        "\n[Miras]\n"
+        "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
+        "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
+        "Proporcion=0.51     ; si el visor se ve mas alto que ancho, subelo; si se ve mas ancho, bajalo\n"
+        "FilasAtlas=128      ; no tocar\n\n"
+        "[Avanzado]\n"
+        "; Ejes analogicos del joystick para el jugador 2 (indices del motor)\n"
+        "CamaraY=25\nCamaraX=24\nMoverY=4\nMoverX=3\n");
+    fclose(f);
+}
+
+static int parse_vk(const char *s)
+{
+    if ((s[0] == 'F' || s[0] == 'f') && atoi(s + 1) >= 1 && atoi(s + 1) <= 12) return VK_F1 + atoi(s + 1) - 1;
+    if (!_stricmp(s, "Ninguna") || !*s) return 0;
+    if (strlen(s) == 1) return (unsigned char)toupper((unsigned char)s[0]);
+    return VK_F9;
+}
+
+static void load_config(void)
+{
+    char v[64];
+    int i;
+    snprintf(g_ini, sizeof g_ini, "%sSniperElite.Coop.ini", g_dir);
+    if (GetFileAttributesA(g_ini) == INVALID_FILE_ATTRIBUTES) write_default_ini();
+    g_enabled = GetPrivateProfileIntA("Coop", "Activado", 1, g_ini);
+    g_log     = GetPrivateProfileIntA("Coop", "Log", 0, g_ini);
+    ini_str("Coop", "TeclaAlternar", "F9", v, sizeof v);
+    g_toggleKey = parse_vk(v);
+    g_p2Pad   = GetPrivateProfileIntA("Jugador2", "ControlesMando", 1, g_ini);
+    g_autoAim = GetPrivateProfileIntA("Autoapuntado", "Modo", 2, g_ini);
+    g_online  = GetPrivateProfileIntA("Online", "Activado", 0, g_ini);
+    ini_str("Online", "Nivel", "level01a", g_onlineLevel, sizeof g_onlineLevel);
+    g_onlineMission = GetPrivateProfileIntA("Online", "Mision", -1, g_ini);
+    g_onlineRules = GetPrivateProfileIntA("Online", "Reglas", 4, g_ini);
+    g_onlineCampaignLogic = GetPrivateProfileIntA("Online", "LogicaCampana", 0, g_ini);
+    for (i = 0; g_p2Actions[i].key; i++) {
+        ini_str("Jugador2", g_p2Actions[i].key, g_p2Actions[i].def, v, sizeof v);
+        g_p2Buttons[i] = parse_button(v);
+    }
+    g_scopeZoom  = ini_float("Miras", "Zoom", 1.6f);
+    g_scopeRatio = ini_float("Miras", "Proporcion", 0.51f);
+    g_scopeAtlas = GetPrivateProfileIntA("Miras", "FilasAtlas", 128, g_ini);
+    g_axis[0] = GetPrivateProfileIntA("Avanzado", "CamaraY", 25, g_ini);
+    g_axis[1] = GetPrivateProfileIntA("Avanzado", "CamaraX", 24, g_ini);
+    g_axis[2] = GetPrivateProfileIntA("Avanzado", "MoverY", 4, g_ini);
+    g_axis[3] = GetPrivateProfileIntA("Avanzado", "MoverX", 3, g_ini);
+    if (g_scopeZoom < 0.5f || g_scopeZoom > 4.0f) g_scopeZoom = 1.6f;
+    if (g_scopeRatio < 0.1f || g_scopeRatio > 2.0f) g_scopeRatio = 0.51f;
+}
+
+/* ---- Enganche de funciones (detour con comprobacion de bytes) ---- */
+static void *detour(DWORD addr, void *hook, int len, const BYTE *expect)
+{
+    BYTE *src = (BYTE *)addr, *tr;
+    DWORD old;
+    if (IsBadReadPtr(src, len) || memcmp(src, expect, len)) { logf_("ERROR: bytes inesperados en %08lx (otra version del exe?)", addr); return NULL; }
+    tr = VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tr) return NULL;
+    memcpy(tr, src, len);
+    tr[len] = 0xE9; *(DWORD *)(tr + len + 1) = (DWORD)(src + len) - (DWORD)(tr + len + 5);
+    VirtualProtect(src, len, PAGE_EXECUTE_READWRITE, &old);
+    src[0] = 0xE9; *(DWORD *)(src + 1) = (DWORD)hook - (DWORD)(src + 5);
+    memset(src + 5, 0x90, len - 5);
+    VirtualProtect(src, len, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), src, len);
+    return tr;
+}
+
+/* ---- Miras de pantalla dividida ---- */
+static char g_scopeCache[3][MAX_PATH];
+
+static void build_scopes(void)
+{
+    static const char *nm[3] = {"mauser", "nagan", "spring"};
+    char game[MAX_PATH], cache[MAX_PATH], src[MAX_PATH], *sl;
+    int k;
+    lstrcpynA(game, g_dir, sizeof game);           /* ...\scripts\  ->  carpeta del juego */
+    game[strlen(game) - 1] = 0;
+    if ((sl = strrchr(game, '\\'))) sl[1] = 0;
+    snprintf(cache, sizeof cache, "%sCoopCache", g_dir);
+    CreateDirectoryA(cache, NULL);
+    for (k = 0; k < 3; k++) {
+        snprintf(src, sizeof src, "%sGraphics\\HUD\\%spc.dds", game, nm[k]);
+        snprintf(g_scopeCache[k], MAX_PATH, "%s\\%smp_%d_%d_%d.dds", cache, nm[k],
+                 (int)(g_scopeRatio * 1000 + 0.5f), (int)(g_scopeZoom * 100 + 0.5f), g_scopeAtlas);
+        if (make_squeezed_scope(src, g_scopeCache[k], g_scopeRatio, g_scopeAtlas, g_scopeZoom))
+            logf_("mira %s: %s", nm[k], g_scopeCache[k]);
+        else { logf_("mira %s: no se pudo generar", nm[k]); g_scopeCache[k][0] = 0; }
+    }
+}
+
+/* El juego pide xxxmp (mira de pantalla dividida, inexistente en PC): devolver la generada,
+ * o si no se pudo generar, la de pantalla completa xxxpc. */
+static int scope_redirect(const char *in, char *out, int outsz)
+{
+    static const char *names[3] = {"mausermp", "naganmp", "springmp"};
+    char low[MAX_PATH];
+    const char *hit;
+    int i;
+    if (!in) return 0;
+    lstrcpynA(low, in, sizeof low);
+    CharLowerA(low);
+    for (i = 0; i < 3; i++) {
+        if (!(hit = strstr(low, names[i]))) continue;
+        if (g_scopeCache[i][0]) { lstrcpynA(out, g_scopeCache[i], outsz); return 1; }
+        lstrcpynA(out, in, outsz);
+        i = (int)(hit - low) + (int)strlen(names[i]) - 2;
+        out[i] = 'p'; out[i + 1] = 'c';
+        return 1;
+    }
+    return 0;
+}
+
+/* ---- Cargador de archivos: activar el coop y redirigir miras ---- */
+typedef char (__cdecl *PFN_LOAD)(const char *);
+static PFN_LOAD oLoad;
+static volatile int g_enabledNow;
+
+static int level_redirect(const char *in, char *out, int outsz);
+static char __cdecl hkLoad(const char *name)
+{
+    char alt[MAX_PATH];
+    if (name) {
+        int isLevel = strstr(name, "nvironment") && (strstr(name, "level") || strstr(name, "Level"));
+        int isMenu  = strstr(name, "nvironment") && (strstr(name, "frontend") || strstr(name, "FrontEnd"));
+        DWORD *mode = (DWORD *)ADDR_MODE_CURRENT, *copy = (DWORD *)ADDR_MODE_COPY;
+        if (isLevel && g_enabledNow && *mode == 1) {
+            *mode = 2; *copy = 2;
+            logf_("coop activado al cargar %s", name);
+        } else if (isLevel && !g_enabledNow && *mode == 2) {
+            *mode = 1; *copy = 1;
+            logf_("coop desactivado: %s en un jugador", name);
+        } else if (isMenu && *mode == 2) {
+            *mode = 1; *copy = 1;   /* volver al menu: restaurar un jugador */
+            logf_("vuelta al menu: modo un jugador");
+        }
+        if (scope_redirect(name, alt, sizeof alt)) { logf_("mira: %s -> %s", name, alt); name = alt; }
+        else if (level_redirect(name, alt, sizeof alt)) { logf_("online: mapa %s -> %s", name, alt); name = alt; }
+        if (strstr(name, "nvironment")) {
+            memset(g_pActors, 0, sizeof g_pActors);
+            g_csLogs = 0;
+        }
+        if (strstr(name, "nvironment"))
+            logf_("carga %s (modo %lu, mision actual %ld)", name, *(DWORD *)ADDR_MODE_CURRENT, *(LONG *)0x757530);
+        if (g_log && isMenu) {   /* diagnostico: tabla de misiones (0x757538, 40 bytes por mision) */
+            static int dumped;
+            int i, k;
+            if (!dumped) {
+                dumped = 1;
+                for (i = 0; i < 64; i++) {
+                    DWORD *e = (DWORD *)(0x757538 + i * 40);
+                    char line[400]; int len = 0;
+                    if (!e[0] && !e[1] && !e[2]) continue;
+                    len = snprintf(line, sizeof line, "mision %d:", i);
+                    for (k = 0; k < 10; k++) {
+                        const char *str = (const char *)e[k];
+                        if (e[k] > 0x400000 && !IsBadReadPtr(str, 4) && isprint((unsigned char)str[0]) && isprint((unsigned char)str[1]))
+                            len += snprintf(line + len, sizeof line - len, " \"%.40s\"", str);
+                        else len += snprintf(line + len, sizeof line - len, " %lx", e[k]);
+                    }
+                    logf_("%s", line);
+                }
+            }
+        }
+    }
+    return oLoad(name);
+}
+
+/* ---- Coop en red (EXPERIMENTAL) ----
+ * Modo 4 = "Coop Networked Game": el codigo de los jugadores lo trata como coop (comprueba 4 o 2),
+ * pero en PC no hay menu para elegirlo. Con [Online] Activado=1, una partida Deathmatch (modo 8)
+ * se convierte en modo 4 y el mapa multijugador (mp_xx) se cambia por la mision elegida.
+ *   0x60d340 SetGameModeType(int)                  (cliente: "GAME client: Game mode RESET")
+ *   0x60d360 CopiarDatosModo(datos 0x5f4 bytes)    (servidor: "GAME SERVER: Game mode RESET")
+ *   0x60d390 SetGameMode(datos 0x9c bytes, ajustes) (cliente: "Received NEW SERVER SETTINGS")
+ * El modo va en datos+0x98. */
+#define MODE_DEATHMATCH 8
+#define MODE_COOP_NET   4
+typedef void (__cdecl *PFN_SETTYPE)(DWORD);
+typedef void (__cdecl *PFN_COPYALL)(BYTE *);
+typedef void (__cdecl *PFN_SETMODE)(BYTE *, void *);
+static PFN_SETTYPE oSetType; static PFN_COPYALL oCopyAll; static PFN_SETMODE oSetMode;
+static BYTE g_modeBuf[0x5f4], g_modeBuf2[0x9c];
+
+/* Tabla de misiones 0x757538 (40 bytes cada una, +0 = nombre "level01a"). level01a = 2. */
+static int mission_is_mp(int idx)
+{
+    const char *str;
+    if (idx < 0 || idx >= 64) return 1;
+    str = *(const char **)(0x757538 + idx * 40);
+    return !str || IsBadReadPtr(str, 4) || !_strnicmp(str, "mp", 2);
+}
+static int mission_by_name(const char *nm)
+{
+    int i;
+    if (g_onlineMission >= 0) return g_onlineMission;
+    for (i = 0; i < 64; i++) {
+        const char *str = *(const char **)(0x757538 + i * 40);
+        if (str && !IsBadReadPtr(str, 4) && !_stricmp(str, nm)) return i;
+    }
+    return -1;
+}
+
+static void __cdecl hkSetType(DWORD m)
+{
+    if (g_online && m == MODE_DEATHMATCH) { logf_("online: tipo de partida 8 -> %d", g_onlineRules); m = g_onlineRules; }
+    oSetType(m);
+}
+static void __cdecl hkCopyAll(BYTE *d)
+{
+    if (g_online && d && !IsBadReadPtr(d, sizeof g_modeBuf) && *(DWORD *)(d + 0x98) == MODE_DEATHMATCH) {
+        memcpy(g_modeBuf, d, sizeof g_modeBuf);
+        *(DWORD *)(g_modeBuf + 0x98) = g_onlineRules;
+        {
+            int cur = *(LONG *)(g_modeBuf + 0x90), mi = mission_is_mp(cur) ? mission_by_name(g_onlineLevel) : cur;
+            logf_("online (servidor): mision %d -> %d", cur, mi);
+            if (mi >= 0) *(LONG *)(g_modeBuf + 0x90) = mi;
+        }
+        logf_("online (servidor): partida Deathmatch -> coop en red, mision %s", g_onlineLevel);
+        d = g_modeBuf;
+    }
+    oCopyAll(d);
+}
+static void __cdecl hkSetMode(BYTE *d, void *blk)
+{
+    if (g_online && d && !IsBadReadPtr(d, sizeof g_modeBuf2) && *(DWORD *)(d + 0x98) == MODE_DEATHMATCH) {
+        memcpy(g_modeBuf2, d, sizeof g_modeBuf2);
+        *(DWORD *)(g_modeBuf2 + 0x98) = g_onlineRules;
+        {
+            int cur = *(LONG *)(g_modeBuf2 + 0x90), mi = mission_is_mp(cur) ? mission_by_name(g_onlineLevel) : cur;
+            if (mi >= 0) *(LONG *)(g_modeBuf2 + 0x90) = mi;
+        }
+        logf_("online (cliente): ajustes del servidor Deathmatch -> coop en red, mision %s", g_onlineLevel);
+        d = g_modeBuf2;
+    }
+    if (g_log && d && !IsBadReadPtr(d, 0x9c)) logf_("online: SetGameMode modo=%lu", *(DWORD *)(d + 0x98));
+    oSetMode(d, blk);
+}
+
+/* 0x44afa0 = tipo de partida ("gametypeid") de un servidor de la lista. Los menus solo tienen
+ * nombre para 8/16/64; con 4 el texto queda sin inicializar y el juego crashea al pulsar Join.
+ * En los menus del cliente, el coop en red se muestra como DM. */
+typedef int (__cdecl *PFN_SBTYPE)(int);
+static PFN_SBTYPE oSbType;
+static int __cdecl hkSbType(int idx)
+{
+    int t = oSbType(idx);
+    if (g_online && t == MODE_COOP_NET) t = MODE_DEATHMATCH;
+    return t;
+}
+
+/* 0x56b0a0 = estado del jugador local (thiscall, arg estado; guardado en +0x28c):
+ * 0 jugando, 1 espectador, 2-5 muerte/reaparicion. En coop en red nadie pasa del 1 al 0
+ * (en campana el jugador ya empieza vivo), asi que se cambia "espectador" por "jugando". */
+static void *g_lastLocal, *g_lastActor;   /* para el volcado con F10 */
+/* personajes de jugador vistos por el servidor (0x56e0b0), para no aparecer encima de otro */
+static void note_player_actor(void *a)
+{
+    int i, fre = -1;
+    if (!a) return;
+    for (i = 0; i < 8; i++) { if (g_pActors[i] == a) return; if (!g_pActors[i] && fre < 0) fre = i; }
+    if (fre >= 0) g_pActors[fre] = a;
+}
+typedef void (__fastcall *PFN_PSTATE)(void *, void *, int);
+static PFN_PSTATE oPState;
+static int g_stateLogs;
+static void __fastcall hkPState(void *self, void *unused, int st)
+{
+    int before = self && !IsBadReadPtr((BYTE *)self + 0x28c, 4) ? *(int *)((BYTE *)self + 0x28c) : -1;
+    int orig = st;
+    g_lastLocal = self;
+    if (g_stateLogs < 300 && before != st) {
+        g_stateLogs++;
+        logf_("estado del jugador %p: %d -> %d%s [desde %p]", self, before, st, orig != st ? " (espectador evitado)" : "",
+              __builtin_return_address(0));
+    }
+    oPState(self, unused, st);
+}
+
+/* 0x566a00 ShouldUseSpectatorMode (thiscall): "si" en partidas en red mientras el estado del
+ * jugador no es "vivo". En el coop local siempre es "no" (no es partida en red) y cada jugador
+ * controla su personaje desde el inicio; en coop en red se hace igual. */
+typedef char (__fastcall *PFN_SPEC)(void *, void *);
+static PFN_SPEC oSpec;
+static char __fastcall hkSpec(void *self, void *unused)
+{
+    char r = oSpec(self, unused);
+    if (r && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        static int n;
+        if (n++ < 3) logf_("online: modo espectador evitado para %p", self);
+        r = 0;
+    }
+    return r;
+}
+
+/* 0x56e0b0 = estado del personaje en el SERVIDOR (thiscall, arg estado; en +0x2e0), que se
+ * replica a los clientes: 0 inicial, 1 espectador, 2 vivo, 3 muriendo, 4 muerto, 5 esperando.
+ * Al empezar la ronda el servidor pone a todos en 1; en Deathmatch "Ready" los pasa a 2.
+ * En coop en red nadie lo hace: se pasa directamente a 2. */
+typedef char (__cdecl *PFN_SPAWN)(void *, int);
+static PFN_SPAWN oSpawn;
+typedef void (__fastcall *PFN_ASTATE)(void *, void *, int);
+static PFN_ASTATE oAState;
+static void __fastcall hkAState(void *self, void *unused, int st)
+{
+    int before = self && !IsBadReadPtr((BYTE *)self + 0x2e0, 4) ? *(int *)((BYTE *)self + 0x2e0) : -1;
+    int orig = st;
+    static int busy;
+    g_lastActor = self;
+    note_player_actor(self);
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !busy) {
+        if (st == 1) st = 2;
+        /* al empezar la ronda el servidor manda a todos a "esperando reaparecer" (5); en coop un
+         * jugador que ya esta vivo no debe pasar por la reaparicion (queda congelado) */
+        /* al empezar la ronda el servidor manda a todos a "esperando reaparecer" (5) estando vivos;
+         * asi quedan congelados. Solo el ciclo muerte -> reaparicion los deja bien, como cuando un
+         * enemigo los mata: se pasa antes por "muerto" (4) */
+        else if (st == 5 && before == 2) {
+            st = 3;   /* "muriendo": el juego sigue solo (muerto, espera, reaparicion), como una muerte real */
+            logf_("servidor: personaje %p pasa a muriendo (inicio de ronda)", self);
+        }
+        else if (0 && st == 5 && oSpawn) {
+            /* reaparicion: las misiones no tienen puntos multijugador; colocar en los puntos de
+             * inicio de la mision (0x61d7c0 tiene esa alternativa) y dejarlo vivo */
+            char ok;
+            busy = 1;
+            ok = oSpawn(self, 1);
+            busy = 0;
+            logf_("servidor: personaje %p colocado en el inicio de la mision (%d)", self, ok);
+            if (ok) st = 2;
+        }
+        /* +0x2b8 = "reaparicion pendiente": lo pone la creacion del personaje y solo lo quita la
+         * rutina de reaparicion multijugador (0x56f270), que en misiones no encuentra puntos */
+        if (st == 2 && !IsBadWritePtr((BYTE *)self + 0x2b8, 1)) *((BYTE *)self + 0x2b8) = 0;
+    }
+    if (g_log && before != st)
+        logf_("servidor: estado del personaje %p: %d -> %d%s [desde %p]", self, before, st,
+              orig != st ? " (vivo en vez de espectador)" : "", __builtin_return_address(0));
+    oAState(self, unused, st);
+}
+
+/* 0x61d570 elige el punto de aparicion: en partidas en red (0x60d650) busca puntos de
+ * multijugador, que las misiones de campana no tienen (el jugador acaba fuera del mapa).
+ * En coop en red esa llamada (0x61d57f) responde "no es en red" y se usa el inicio de la mision. */
+typedef char (__cdecl *PFN_ISNET)(void);
+static char __cdecl spawn_isnet(void)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) return 0;
+    return ((PFN_ISNET)0x60d650)();
+}
+static void patch_call_to(DWORD at, DWORD expect, void *fn)
+{
+    BYTE *p = (BYTE *)at;
+    DWORD old;
+    if (IsBadReadPtr(p, 5) || p[0] != 0xE8 || (DWORD)(p + 5) + *(DWORD *)(p + 1) != expect) {
+        logf_("ERROR: llamada inesperada en %08lx", at);
+        return;
+    }
+    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &old);
+    *(DWORD *)(p + 1) = (DWORD)fn - (DWORD)(p + 5);
+    VirtualProtect(p, 5, old, &old);
+}
+
+/* 0x617ad0 = "fin de la ronda?" del servidor (limites de tiempo y puntos del multijugador).
+ * En coop en red los limites salen a cero y la ronda acaba a los pocos segundos; la mision
+ * debe terminar por sus objetivos, como en la campana. */
+typedef char (__cdecl *PFN_OVER)(void);
+static PFN_OVER oOver;
+static char __cdecl hkOver(void)
+{
+    char r = oOver();
+    if (r && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        static int n;
+        if (n++ < 3) logf_("online: fin de ronda por limites ignorado");
+        r = 0;
+    }
+    return r;
+}
+
+#define patch_call(at, fn) patch_call_to(at, 0x60d650, fn)
+
+/* 0x60d650 = "es partida en red?" (262 llamadas). En coop en red se responde "no" en toda la logica
+ * de juego (mision, IA, objetos, armas...) para que se comporte como la campana, y "si" solo en el
+ * codigo de red de verdad (sesion, mensajes, servidor/cliente, jugadores). */
+typedef char (__cdecl *PFN_ISNETG)(void);
+static PFN_ISNETG oIsNet;
+static char __cdecl hkIsNet(void)
+{
+    DWORD ra = (DWORD)__builtin_return_address(0);
+    char r = oIsNet();
+    if (r && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && g_onlineCampaignLogic) {
+        /* solo jugabilidad: HUD, inventario, armas, danos, humanos, objetos, disparadores, IA,
+         * acciones; mas el reloj de la mision. El flujo de partida (menus, briefing, mision,
+         * puntuacion), los jugadores y la red siguen como partida en red. */
+        int camp = (ra >= 0x500000 && ra < 0x55c000) ||
+                   (ra >= 0x572000 && ra < 0x59d000) ||
+                   (ra >= 0x5a2000 && ra < 0x5ed000) ||
+                   ra == 0x4a6fed;
+        if (camp) r = 0;
+    }
+    return r;
+}
+
+/* Rutina de reaparicion multijugador (0x56f270): busca punto (0x61d570, llamada en 0x56f2dd) y
+ * aparece en el (0x591860, llamada en 0x56f2f0); las misiones no tienen puntos multijugador.
+ * En coop en red: si no hay punto, se coloca al personaje en el inicio de la mision (0x61d7c0)
+ * y se devuelve un punto ficticio cuyo "aparecer" no hace nada mas; el resto de la rutina
+ * original (estado vivo, avisos a los clientes) sigue igual. */
+static BYTE g_fakePoint[64];
+typedef void *(__cdecl *PFN_FINDPT)(void *);
+typedef char (__fastcall *PFN_PTSPAWN)(void *, void *, void *);
+static void *__cdecl resp_find(void *actor)
+{
+    void *p = ((PFN_FINDPT)0x61d570)(actor);
+    if (!p && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && oSpawn) {
+        char ok = oSpawn(actor, 1);
+        logf_("reaparicion: personaje %p en el inicio de la mision (%d)", actor, ok);
+        if (ok) p = g_fakePoint;
+    }
+    return p;
+}
+static char __fastcall resp_spawn(void *pt, void *unused, void *actor)
+{
+    if (pt == g_fakePoint) return 1;
+    return ((PFN_PTSPAWN)0x591860)(pt, unused, actor);
+}
+
+/* Cada punto de aparicion (SpawnPoint) tiene una mascara de modos (+0x34) que 0x591700 compara con
+ * el numero de modo (0x60d4e0, llamada en 0x591787): 1 = un jugador, 2 = coop local, 8 = DM.
+ * Los de las misiones no incluyen el 4: en coop en red se aceptan los de un jugador y coop local. */
+static DWORD __cdecl spawn_modemask(void)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) return 1 | 2;
+    return *(DWORD *)ADDR_MODE_CURRENT;
+}
+typedef char (__fastcall *PFN_CANSPAWN)(void *, void *, void *);
+static PFN_CANSPAWN oCanSpawn;
+static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
+{
+    char r = oCanSpawn(pt, unused, actor), orig = r;
+    /* En coop en red los puntos de la mision (los del single player; el de menor prioridad es el
+     * inicio del jugador) se rechazan por comprobaciones de multijugador. Se fuerzan como en la
+     * campana: valido si no se ha usado en los ultimos 5 s (+0x38 cuenta desde su ultimo uso;
+     * aparecer lo pone a 0), asi cada jugador toma un punto distinto. */
+    if (!r && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && pt && !IsBadReadPtr((BYTE *)pt + 0x38, 4))
+        r = *(float *)((BYTE *)pt + 0x38) >= 5.0f;
+    /* y libre: si otro jugador vivo esta encima (a menos de 1,5 m), aparecer ahi deja a los dos
+     * trabados; se rechaza y el juego toma el siguiente punto */
+    if (r && !orig && pt) {
+        int i;
+        float *pp = (float *)((BYTE *)pt + 0x10);
+        for (i = 0; i < 8; i++) {
+            BYTE *a = (BYTE *)g_pActors[i];
+            float dx, dz;
+            if (!a || a == (BYTE *)actor || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8) continue;
+            if (*(int *)(a + 0x2e0) != 2) continue;
+            dx = *(float *)(a + 0x70) - pp[0]; dz = *(float *)(a + 0x78) - pp[2];
+            if (dx * dx + dz * dz < 1.5f * 1.5f) { r = 0; orig = 2; break; }
+        }
+    }
+    if (g_csLogs < 80 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        BYTE *b = (BYTE *)pt;
+        g_csLogs++;
+        logf_("punto %p (%.1f, %.1f, %.1f) modos %lx equipos %lx prioridad %ld espera %.1f; personaje %p equipo %ld -> %s%s",
+              pt, *(float *)(b + 0x10), *(float *)(b + 0x14), *(float *)(b + 0x18), *(DWORD *)(b + 0x34),
+              *(DWORD *)(b + 0x30), *(long *)(b + 0x28), *(float *)(b + 0x38), actor,
+              actor ? *(long *)((BYTE *)actor + 8) : -1L, r ? "SI" : "no", r && !orig ? " (forzado)" : orig == 2 ? " (ocupado por otro jugador)" : "");
+    }
+    return r;
+}
+
+/* F10: volcado del jugador local y del personaje (diagnostico de "no se puede mover") */
+static void dump_block(const char *name, void *p, int len)
+{
+    int i;
+    if (!p || IsBadReadPtr(p, len)) { logf_("volcado %s: sin datos", name); return; }
+    logf_("volcado %s %p:", name, p);
+    for (i = 0; i < len; i += 32) {
+        DWORD *d = (DWORD *)((BYTE *)p + i);
+        logf_("  +%03x %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", i, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+    }
+}
+
+/* Tablas "modo -> caso" del juego (indice = modo - 1). En PC el modo 4 cae en el caso de
+ * "modo no reconocido" (sin reglas de partida: nadie aparece). Se le da el mismo caso que a los
+ * modos 1 y 2 (reglas de campana "non-multiplayer game"), como en consola. */
+static void patch_mode4_tables(void)
+{
+    static const struct { DWORD tbl; BYTE def; } T[] = {
+        {0x60a3e8, 5}, {0x60cc6c, 5}, {0x60d47c, 5}, {0x60e5c4, 4},
+        {0x60fcbc, 5}, {0x60fd8c, 5}, {0x613304, 5}, {0x615c88, 5},
+    };
+    int i, n = 0;
+    for (i = 0; i < (int)(sizeof T / sizeof T[0]); i++) {
+        BYTE *b = (BYTE *)T[i].tbl;
+        DWORD old;
+        if (IsBadReadPtr(b, 4) || b[0] != b[1] || b[3] != T[i].def) continue;
+        VirtualProtect(b + 3, 1, PAGE_EXECUTE_READWRITE, &old);
+        /* objeto de reglas (cliente 0x60a3e8, servidor 0x615c88): el de Deathmatch (caso del modo 8),
+         * que sabe recibir jugadores que se unen; el de campana tiene esa funcion vacia */
+        b[3] = b[1];
+        VirtualProtect(b + 3, 1, old, &old);
+        n++;
+    }
+    logf_("online: %d/%d tablas de modo ajustadas para el coop en red", n, (int)(sizeof T / sizeof T[0]));
+}
+
+/* environments\mp_01a.pc -> environments\level01a.pc (conservando la extension) */
+static int level_redirect(const char *in, char *out, int outsz)
+{
+    const char *m, *ext;
+    if (!g_online || !in || *(DWORD *)ADDR_MODE_CURRENT != (DWORD)g_onlineRules) return 0;
+    if (!strstr(in, "nvironment") && !strstr(in, "NVIRONMENT")) return 0;
+    m = strstr(in, "mp_"); if (!m) m = strstr(in, "MP_");
+    ext = m ? strrchr(m, '.') : NULL;
+    if (!ext || strchr(m, '\\') || strchr(m, '/')) return 0;
+    snprintf(out, outsz, "%.*s%s%s", (int)(m - in), in, g_onlineLevel, ext);
+    return 1;
+}
+
+/* ---- Controles del jugador 2 ---- */
+typedef DWORD *(__cdecl *PFN_GETCTRL)(int);
+static PFN_GETCTRL oGetCtrl;
+static DWORD g_p2Block[64];
+
+static DWORD *__cdecl hkGetCtrl(int idx)
+{
+    DWORD *r = oGetCtrl(idx);
+    int i, k;
+    if (idx != 1 || !r || !g_p2Pad || *(DWORD *)ADDR_MODE_CURRENT != 2) return r;
+    for (i = 0; i < NUM_SLOTS; i++) g_p2Block[i] = 0;   /* nada de teclado/raton para el J2 */
+    g_p2Block[0] = g_axis[0]; g_p2Block[1] = g_axis[1];
+    g_p2Block[2] = g_axis[2]; g_p2Block[3] = g_axis[3];
+    for (i = 0; g_p2Actions[i].key; i++)
+        for (k = 0; k < 3 && g_p2Actions[i].slots[k] >= 0; k++)
+            g_p2Block[g_p2Actions[i].slots[k]] = g_p2Buttons[i];
+    logf_("jugador 2: controles de mando asignados");
+    return g_p2Block;
+}
+
+/* ---- Autoapuntado de consola ----
+ * 0x570aa0 (thiscall, arg = orden del jugador): aplica la orden de cada frame.
+ * Bits de cmd+0x0c: 0x08 = fijar objetivo (mantener), 0x20 = cambiar objetivo,
+ * 0x4000 = modo autoapuntado (pone el sistema en modo 1, el unico en que "fijar" funciona).
+ * En PC nunca se envia 0x4000, asi que "Lock Target" (Q / L1) no hacia nada. */
+/* Que jugador local (0/1) controla esta entidad: se busca un puntero a ella dentro de los
+ * objetos de jugador local (array en 0x7adb10, n en 0x7adb14, 0x2a4 bytes cada uno). -1 = desconocido */
+static int player_of_entity(void *ent)
+{
+    static void *cacheEnt[4]; static int cacheIdx[4]; static int n;
+    DWORD **arr = *(DWORD ***)0x7adb10;
+    int cnt = *(int *)0x7adb14, i, j;
+    for (i = 0; i < n; i++) if (cacheEnt[i] == ent) return cacheIdx[i];
+    if (!arr || cnt <= 0 || cnt > 4 || IsBadReadPtr(arr, cnt * 4)) return -1;
+    if (g_log && n < 4 && !IsBadReadPtr(ent, 0x300)) {   /* diagnostico: valores compartidos */
+        static void *logged[8]; static int nl; int q, seen = 0;
+        for (q = 0; q < nl; q++) if (logged[q] == ent) seen = 1;
+        if (!seen && nl < 8) {
+            logged[nl++] = ent;
+            for (i = 0; i < cnt; i++) {
+                DWORD *obj = arr[i]; int e;
+                if (!obj || IsBadReadPtr(obj, 0x2a4)) continue;
+                for (j = 0; j < 0x2a4 / 4; j++) {
+                    DWORD v = obj[j];
+                    if (v < 0x100 || v == 0xffffffff) continue;
+                    for (e = 0; e < 0x300 / 4; e++)
+                        if (((DWORD *)ent)[e] == v)
+                            logf_("  enlace? entidad %p +0x%x == local%d +0x%x = %08lx", ent, e * 4, i, j * 4, v);
+                }
+            }
+        }
+    }
+    for (i = 0; i < cnt; i++) {
+        DWORD *obj = arr[i];
+        if (!obj || IsBadReadPtr(obj, 0x2a4)) continue;
+        for (j = 0; j < 0x2a4 / 4; j++) if (obj[j] == (DWORD)ent) {
+            logf_("entidad %p = jugador local %d (offset 0x%x)", ent, i, j * 4);
+            if (n < 4) { cacheEnt[n] = ent; cacheIdx[n] = i; n++; }
+            return i;
+        }
+    }
+    return -1;
+}
+
+typedef void (__fastcall *PFN_APPLYCMD)(void *self, void *unused, BYTE *cmd);
+static PFN_APPLYCMD oApplyCmd;
+
+/* Cada objeto de jugador local (0x7adb10[i], 0x2a4 bytes) lleva su propia orden dentro
+ * (en +0x14). Si la orden aplicada esta dentro de uno de ellos, sabemos de que jugador es. */
+static int player_of_cmd(const BYTE *cmd, void *ent)
+{
+    static void *cacheEnt[4]; static int cacheIdx[4], nc;
+    DWORD **arr = *(DWORD ***)0x7adb10;
+    int cnt = *(int *)0x7adb14, i, hit = -1, hits = 0;
+    for (i = 0; i < nc; i++) if (cacheEnt[i] == ent) return cacheIdx[i];
+    if (!arr || cnt <= 0 || cnt > 4 || IsBadReadPtr(arr, cnt * 4)) return -1;
+    for (i = 0; i < cnt; i++) {
+        const BYTE *o = (const BYTE *)arr[i];
+        if (!o || IsBadReadPtr(o, 0x2a4)) continue;
+        if (cmd >= o && cmd < o + 0x2a4) { hit = i; hits = 1; break; }
+        if (!memcmp(cmd, o + 0x14, 0x18)) { hit = i; hits++; }   /* la orden es una copia de la del jugador */
+    }
+    if (hits == 1 && ent && nc < 4) {
+        cacheEnt[nc] = ent; cacheIdx[nc] = hit; nc++;
+        logf_("entidad %p = jugador local %d", ent, hit);
+    }
+    return hits == 1 ? hit : -1;
+}
+
+static int lock_pressed(int player);
+static int g_applyLogs;
+static void __fastcall hkApplyCmd(void *self, void *unused, BYTE *cmd)
+{
+    if (cmd && !IsBadWritePtr(cmd + 0x0c, 4)) {
+        DWORD *flags = (DWORD *)(cmd + 0x0c), before = *flags;
+        int p = player_of_cmd(cmd, self), lock = lock_pressed(p);
+        if (p >= 0) {
+            if (g_autoAim == 2) { *flags |= 0x4000; *flags &= ~0x2000UL; }
+            if (g_autoAim && lock) { *flags |= 0x08 | 0x4000; *flags &= ~0x2000UL; }
+        }
+        if (g_log && g_applyLogs < 600 && (lock || g_applyLogs < 12 || before != *flags)) {
+            g_applyLogs++;
+            logf_("aplicar orden: jugador %d (orden %p, entidad %p), lock=%d, flags %08lx -> %08lx",
+                  p, cmd, self, lock, before, *flags);
+        }
+    }
+    oApplyCmd(self, unused, cmd);
+    /* Diagnostico: estado del sistema de autoapuntado de la entidad (puntero en +0x1ec):
+     * +0 modo (0 nada, 1 fijable, 2 defecto), +4 angulo del cono, +8 alcance, +0xc fijando,
+     * +0x158 objetivo elegido, +0x15c candidatos, +0x170 entidad duena */
+    if (g_log && self && !IsBadReadPtr((BYTE *)self + 0x1ec, 4)) {
+        static DWORD lastSig[4]; static int nLogs;
+        BYTE *at = *(BYTE **)((BYTE *)self + 0x1ec);
+        int p = player_of_cmd(cmd, self);
+        if (at && !IsBadReadPtr(at, 0x174) && p >= 0 && p < 4 && nLogs < 500) {
+            DWORD sig = *(DWORD *)at ^ (at[0xc] << 8) ^ (*(DWORD *)(at + 0x158) << 12) ^ (*(DWORD *)(at + 0x15c) << 20);
+            if (sig != lastSig[p]) {
+                lastSig[p] = sig; nLogs++;
+                logf_("autoapuntado J%d: modo=%ld cono=%.2f alcance=%.1f fijando=%d objetivo=%ld candidatos=%ld",
+                      p + 1, *(LONG *)at, *(float *)(at + 4), *(float *)(at + 8), at[0xc],
+                      *(LONG *)(at + 0x158), *(LONG *)(at + 0x15c));
+            }
+        }
+    }
+}
+
+/* ---- Autoapuntado v2: inyectar el fijado al empaquetar la orden de cada jugador local ----
+ * Vtable del jugador local 0x719100, entrada 3 = actualizacion (thiscall, sin argumentos);
+ * el objeto guarda su indice local en +0x70.
+ * 0x5a0cb0 = codificador de la orden (thiscall sobre la orden, arg = flujo de bits);
+ * flags en orden+0x0c. Si el jugador tiene pulsada su tecla Lock Target (bloque de controles,
+ * posicion 14), se anaden 0x08 (fijar) y 0x4000 (modo autoapuntado). */
+#define ADDR_LOCAL_VTABLE   0x719100
+#define ADDR_CMD_ENCODE     0x5a0cb0
+#define SLOT_LOCK_TARGET    14
+static volatile int g_curLocal = -1;
+static int g_encLogs;
+typedef void (__fastcall *PFN_LOCALUPD)(void *self, void *unused);
+static PFN_LOCALUPD oLocalUpd;
+/* F11 (prueba): suicidio del jugador de esta ventana. 0x606ff0 = "pedir suicidio" del cliente
+ * multijugador (mensaje 0x8037 al servidor); se llama desde el hilo del juego. */
+static volatile LONG g_suicideReq;
+static void __fastcall hkLocalUpd(void *self, void *unused)
+{
+    int prev = g_curLocal;
+    if (g_suicideReq && InterlockedExchange(&g_suicideReq, 0)) {
+        char ok = ((char (__cdecl *)(void))0x606ff0)();
+        logf_("F11: suicidio pedido al servidor (%s)", ok ? "enviado" : "rechazado");
+    }
+    g_curLocal = (self && !IsBadReadPtr((BYTE *)self + 0x70, 4)) ? *(int *)((BYTE *)self + 0x70) : -1;
+    oLocalUpd(self, unused);
+    g_curLocal = prev;
+}
+
+static int lock_pressed(int player)
+{
+    const BYTE *tbl = (const BYTE *)0x7685e8;
+    DWORD in;
+    if (player == 1 && g_p2Pad && *(DWORD *)ADDR_MODE_CURRENT == 2) in = g_p2Block[SLOT_LOCK_TARGET];
+    else if (player == 0 || player == 1) in = ((DWORD *)0x818bf0)[SLOT_LOCK_TARGET];
+    else return 0;
+    return in && in < 0x215 && tbl[in];
+}
+
+typedef void (__fastcall *PFN_ENCODE)(BYTE *cmd, void *unused, void *stream);
+static PFN_ENCODE oEncode;
+static void __fastcall hkEncode(BYTE *cmd, void *unused, void *stream)
+{
+    if (cmd && !IsBadWritePtr(cmd + 0x0c, 4)) {
+        DWORD *flags = (DWORD *)(cmd + 0x0c), before = *flags;
+        int p = g_curLocal, lock = lock_pressed(p);
+        if (g_autoAim == 2) { *flags |= 0x4000; *flags &= ~0x2000UL; }
+        if (g_autoAim && lock) { *flags |= 0x08 | 0x4000; *flags &= ~0x2000UL; }
+        if (g_log && g_encLogs < 400 && (lock || before != *flags || g_encLogs < 20)) {
+            g_encLogs++;
+            logf_("codificar orden: jugador local %d, lock=%d, flags %08lx -> %08lx", p, lock, before, *flags);
+        }
+    }
+    oEncode(cmd, unused, stream);
+}
+
+/* ---- CreateFileA del exe: algunas texturas se abren directamente ---- */
+typedef HANDLE (WINAPI *PFN_CF)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+static PFN_CF oCreateFileA;
+static HANDLE WINAPI hkCreateFileA(LPCSTR n, DWORD a, DWORD sh, LPSECURITY_ATTRIBUTES sa, DWORD cd, DWORD fl, HANDLE t)
+{
+    char alt[MAX_PATH];
+    if (scope_redirect(n, alt, sizeof alt)) { logf_("mira (archivo): %s -> %s", n, alt); n = alt; }
+    else if (level_redirect(n, alt, sizeof alt)) { logf_("online: archivo %s -> %s", n, alt); n = alt; }
+    return oCreateFileA(n, a, sh, sa, cd, fl, t);
+}
+
+static void hook_iat_createfile(void)
+{
+    BYTE *base = (BYTE *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + nt->OptionalHeader.DataDirectory[1].VirtualAddress);
+    for (; imp->Name; imp++) {
+        IMAGE_THUNK_DATA *nm, *ad;
+        if (_stricmp((char *)(base + imp->Name), "kernel32.dll")) continue;
+        nm = (IMAGE_THUNK_DATA *)(base + imp->OriginalFirstThunk);
+        ad = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; nm->u1.AddressOfData; nm++, ad++) {
+            DWORD old;
+            if (IMAGE_SNAP_BY_ORDINAL(nm->u1.Ordinal)) continue;
+            if (strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(base + nm->u1.AddressOfData))->Name, "CreateFileA")) continue;
+            oCreateFileA = (PFN_CF)ad->u1.Function;
+            VirtualProtect(&ad->u1.Function, 4, PAGE_READWRITE, &old);
+            ad->u1.Function = (DWORD)hkCreateFileA;
+            VirtualProtect(&ad->u1.Function, 4, old, &old);
+            return;
+        }
+    }
+}
+
+/* ---- Red: prueba con dos copias del juego en el mismo PC ----
+ * El juego usa un solo puerto (0x75704c, 3658 por defecto) para escuchar y para buscar/conectar.
+ * Dos copias en el mismo PC no pueden escuchar las dos en el 3658. Si esta es la segunda copia
+ * (mutex), su bind() al puerto del juego se hace en un puerto libre cualquiera; sigue enviando al 3658.
+ * WSOCK32 por ordinal: 2 = bind, 4 = connect, 20 = sendto. */
+static int g_secondInstance;
+typedef int (WINAPI *PFN_BIND)(SOCKET, const struct sockaddr *, int);
+typedef int (WINAPI *PFN_SENDTO)(SOCKET, const char *, int, int, const struct sockaddr *, int);
+static PFN_BIND oBind, oConnect;
+static PFN_SENDTO oSendTo;
+static int g_sendLogs;
+
+static unsigned short sa_port(const struct sockaddr *a) { return a ? ntohs(((const struct sockaddr_in *)a)->sin_port) : 0; }
+
+static int WINAPI hkBind(SOCKET sk, const struct sockaddr *a, int len)
+{
+    int r;
+    unsigned short port = sa_port(a), gamePort = *(unsigned short *)0x75704c;
+    if (g_secondInstance && a && len >= (int)sizeof(struct sockaddr_in) && port && port == gamePort) {
+        struct sockaddr_in alt = *(const struct sockaddr_in *)a;
+        alt.sin_port = 0;   /* puerto libre cualquiera */
+        r = oBind(sk, (struct sockaddr *)&alt, sizeof alt);
+        {
+            struct sockaddr_in got; int gl = sizeof got;
+            getsockname(sk, (struct sockaddr *)&got, &gl);
+            logf_("red: segunda copia, bind %u -> %u (resultado %d)", port, ntohs(got.sin_port), r);
+        }
+        return r;
+    }
+    r = oBind(sk, a, len);
+    logf_("red: bind puerto %u (resultado %d, error %d)", port, r, r ? WSAGetLastError() : 0);
+    return r;
+}
+static int WINAPI hkConnect(SOCKET sk, const struct sockaddr *a, int len)
+{
+    logf_("red: connect a %s:%u", a ? inet_ntoa(((const struct sockaddr_in *)a)->sin_addr) : "?", sa_port(a));
+    return oConnect(sk, a, len);
+}
+static unsigned short local_port(SOCKET sk)
+{
+    struct sockaddr_in got; int gl = sizeof got;
+    return getsockname(sk, (struct sockaddr *)&got, &gl) ? 0 : ntohs(got.sin_port);
+}
+static void hexline(char *out, const char *b, int n)
+{
+    int i; out[0] = 0;
+    for (i = 0; i < n && i < 16; i++) sprintf(out + i * 3, "%02x ", (unsigned char)b[i]);
+}
+static int WINAPI hkSendTo(SOCKET sk, const char *b, int n, int fl, const struct sockaddr *a, int len)
+{
+    int r = oSendTo(sk, b, n, fl, a, len);
+    unsigned short pt = sa_port(a);
+    int bcast = a && ((const struct sockaddr_in *)a)->sin_addr.s_addr == INADDR_BROADCAST;
+    if (g_log && g_sendLogs < 150 && !(bcast && pt > 3658 && pt < 3758)) {
+        char hx[64];
+        g_sendLogs++; hexline(hx, b, n);
+        logf_("red: sendto desde %u a %s:%u (%d bytes, r=%d err=%d) %s [llamado desde %p; sb=%08lx qr=%u]", local_port(sk),
+              a ? inet_ntoa(((const struct sockaddr_in *)a)->sin_addr) : "?", pt, n, r, r < 0 ? WSAGetLastError() : 0, hx,
+              __builtin_return_address(0), *(DWORD *)0x780d54, *(BYTE *)0x780de6);
+    }
+    return r;
+}
+typedef int (WINAPI *PFN_RECVFROM)(SOCKET, char *, int, int, struct sockaddr *, int *);
+static PFN_RECVFROM oRecvFrom;
+static int g_recvLogs;
+static int WINAPI hkRecvFrom(SOCKET sk, char *b, int n, int fl, struct sockaddr *a, int *len)
+{
+    int r = oRecvFrom(sk, b, n, fl, a, len);
+    if (g_log && r > 0 && g_recvLogs < 150) {
+        char hx[64];
+        g_recvLogs++; hexline(hx, b, r);
+        logf_("red: recibido en %u desde %s:%u (%d bytes) %s", local_port(sk),
+              a ? inet_ntoa(((struct sockaddr_in *)a)->sin_addr) : "?", sa_port(a), r, hx);
+    }
+    return r;
+}
+
+/* GameSpy cerro en 2014: sus servidores ya no existen. Si el nombre no se resuelve, el juego no
+ * arranca el anunciador de partidas (QR2) y la partida no aparece ni en LAN. Los nombres
+ * *.gamespy.com se resuelven a 192.0.2.1 (direccion de documentacion, no responde nunca). */
+typedef struct hostent *(WINAPI *PFN_GHBN)(const char *);
+static PFN_GHBN oGetHostByName;
+static struct hostent *WINAPI hkGetHostByName(const char *name)
+{
+    static struct hostent he;
+    static struct in_addr addr;
+    static char *list[2];
+    struct hostent *r = oGetHostByName(name);
+    if (name && strstr(name, "gamespy")) {
+        logf_("red: resolver %s -> %s (sustituido por 192.0.2.1)", name, r ? "ok" : "FALLA");
+        addr.s_addr = inet_addr("192.0.2.1");
+        list[0] = (char *)&addr; list[1] = NULL;
+        he.h_name = (char *)name; he.h_aliases = NULL; he.h_addrtype = AF_INET; he.h_length = 4;
+        he.h_addr_list = list;
+        return &he;
+    }
+    logf_("red: resolver %s -> %s", name ? name : "?", r ? "ok" : "falla");
+    return r;
+}
+
+static void hook_iat_wsock(void)
+{
+    BYTE *base = (BYTE *)GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR *)(base + nt->OptionalHeader.DataDirectory[1].VirtualAddress);
+    for (; imp->Name; imp++) {
+        IMAGE_THUNK_DATA *nm, *ad;
+        if (_stricmp((char *)(base + imp->Name), "wsock32.dll")) continue;
+        nm = (IMAGE_THUNK_DATA *)(base + imp->OriginalFirstThunk);
+        ad = (IMAGE_THUNK_DATA *)(base + imp->FirstThunk);
+        for (; nm->u1.AddressOfData; nm++, ad++) {
+            DWORD old, ord;
+            void *hook = NULL;
+            if (!IMAGE_SNAP_BY_ORDINAL(nm->u1.Ordinal)) continue;
+            ord = IMAGE_ORDINAL(nm->u1.Ordinal);
+            if (ord == 2)       { oBind = (PFN_BIND)ad->u1.Function;     hook = (void *)hkBind; }
+            else if (ord == 4)  { oConnect = (PFN_BIND)ad->u1.Function;  hook = (void *)hkConnect; }
+            else if (ord == 52) { oGetHostByName = (PFN_GHBN)ad->u1.Function; hook = (void *)hkGetHostByName; }
+            else if (ord == 17) { oRecvFrom = (PFN_RECVFROM)ad->u1.Function; hook = (void *)hkRecvFrom; }
+            else if (ord == 20) { oSendTo = (PFN_SENDTO)ad->u1.Function; hook = (void *)hkSendTo; }
+            if (!hook) continue;
+            VirtualProtect(&ad->u1.Function, 4, PAGE_READWRITE, &old);
+            ad->u1.Function = (DWORD)hook;
+            VirtualProtect(&ad->u1.Function, 4, old, &old);
+        }
+    }
+    logf_("red: hooks de sockets %s%s", oBind && oSendTo ? "OK" : "INCOMPLETOS",
+          g_secondInstance ? " (SEGUNDA COPIA en este PC: puerto local libre)" : "");
+}
+
+/* ---- Registro interno del juego (mensajes de depuracion que en PC no se muestran) ----
+ * 0x60c760 printf de red ("GAME SERVER: ...", "GAME CLIENT: ..."), 0x497650 printf general. */
+typedef void (__cdecl *PFN_GLOG)(const char *, ...);
+static PFN_GLOG oGameLog1, oGameLog2;
+static int g_gameLogs;
+static void game_log(const char *tag, const char *fmt, va_list ap)
+{
+    char b[600]; int n;
+    if (!g_log || g_gameLogs > 4000 || !fmt) return;
+    vsnprintf(b, sizeof b, fmt, ap); b[sizeof b - 1] = 0;
+    n = (int)strlen(b);
+    while (n > 0 && (b[n - 1] == 10 || b[n - 1] == 13)) b[--n] = 0;
+    if (!n) return;
+    g_gameLogs++;
+    logf_("[juego%s] %s", tag, b);
+}
+static void __cdecl hkGameLog1(const char *fmt, ...)
+{
+    char b[1024]; va_list ap;
+    va_start(ap, fmt); game_log("", fmt, ap); va_end(ap);
+    va_start(ap, fmt); vsnprintf(b, sizeof b, fmt ? fmt : "", ap); va_end(ap); b[sizeof b - 1] = 0;
+    oGameLog1("%s", b);
+}
+static void __cdecl hkGameLog2(const char *fmt, ...)
+{
+    char b[1024]; va_list ap;
+    va_start(ap, fmt); game_log("2", fmt, ap); va_end(ap);
+    va_start(ap, fmt); vsnprintf(b, sizeof b, fmt ? fmt : "", ap); va_end(ap); b[sizeof b - 1] = 0;
+    oGameLog2("%s", b);
+}
+
+/* Comprobaciones internas del juego (asserts): 0x497330(archivo, linea, expresion, mensaje, &ignorar) */
+typedef char (__cdecl *PFN_ASSERT)(const char *, int, const char *, const char *, char *);
+static PFN_ASSERT oAssert;
+static int g_assertLogs;
+static char __cdecl hkAssert(const char *file, int line, const char *expr, const char *msg, char *ign)
+{
+    if (g_assertLogs < 1500) {
+        const char *f = file ? strrchr(file, 92) : NULL;
+        g_assertLogs++;
+        logf_("[aserto] %s:%d  %s  %s", f ? f + 1 : (file ? file : "?"), line,
+              expr && !IsBadReadPtr(expr, 1) ? expr : "", msg && !IsBadReadPtr(msg, 1) ? msg : "");
+    }
+    return oAssert(file, line, expr, msg, ign);
+}
+/* 0x61d7c0 aparecer actor en el mundo: char f(actor, int) */
+static char __cdecl hkSpawn(void *actor, int fl)
+{
+    char r = oSpawn(actor, fl);
+    logf_("aparecer actor %p (%d) -> %d [desde %p]", actor, fl, r, __builtin_return_address(0));
+    return r;
+}
+
+/* 0x56df90 teletransportar personaje (thiscall: posicion, orientacion, opcion): diagnostico */
+typedef void (__fastcall *PFN_TELE)(void *, void *, float *, void *, int);
+static PFN_TELE oTele;
+static int g_teleLogs;
+static void __fastcall hkTele(void *self, void *unused, float *pos, void *ori, int f)
+{
+    if (g_teleLogs < 200 && pos && !IsBadReadPtr(pos, 12)) {
+        g_teleLogs++;
+        logf_("teletransporte personaje %p a (%.1f, %.1f, %.1f) [desde %p, %p]", self, pos[0], pos[1], pos[2],
+              __builtin_return_address(0), *(void **)((BYTE *)__builtin_frame_address(0) + 4));
+    }
+    oTele(self, unused, pos, ori, f);
+}
+
+/* Diagnostico del equipo inicial: 0x5194a0 = cargar sistema de armas/inventario desde datos
+ * (thiscall, arg flujo). Se registra quien lo llama (pila). */
+static void log_stack(const char *what, void *self)
+{
+    DWORD *sp = (DWORD *)__builtin_frame_address(0), i, n = 0;
+    char buf[400]; int len = snprintf(buf, sizeof buf, "%s %p pila:", what, self);
+    for (i = 0; i < 200 && n < 10 && !IsBadReadPtr(sp + i, 4); i++)
+        if (sp[i] > 0x401000 && sp[i] < 0x6e0000 && len < (int)sizeof buf - 12) { len += snprintf(buf + len, sizeof buf - len, " %08lx", sp[i]); n++; }
+    logf_("%s (modo %lu)", buf, *(DWORD *)ADDR_MODE_CURRENT);
+}
+/* 0x512020 = Inventory::Add(tipo, cantidad, municion) (thiscall, ret 0xc). */
+typedef void (__fastcall *PFN_IADD)(void *, void *, int, int, int);
+static PFN_IADD oIAdd;
+static int g_iaLogs, g_iaSkipped;
+static void __fastcall hkIAdd(void *self, void *unused, int type, int num, int ammo)
+{
+    DWORD *sp = (DWORD *)__builtin_frame_address(0), i, skip = 0;
+    static const DWORD known[] = {0x543a21, 0x546568, 0x54658d, 0x5465a1, 0x510d0e};
+    for (i = 0; i < 24 && !skip && !IsBadReadPtr(sp + i, 4); i++) {
+        int k;
+        for (k = 0; k < 5; k++) if (sp[i] == known[k]) skip = 1;
+    }
+    if (skip) g_iaSkipped++;
+    else if (g_iaLogs < 400) {
+        char what[96];
+        g_iaLogs++;
+        snprintf(what, sizeof what, "inventario +item %d x%d (mun %d) [omitidos %d] en", type, num, ammo, g_iaSkipped);
+        log_stack(what, self);
+    }
+    oIAdd(self, unused, type, num, ammo);
+}
+
+/* ---- Diagnostico de crashes: direccion y pila (solo con Log=1) ---- */
+static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep)
+{
+    static int done;
+    DWORD *sp, i, n = 0;
+    char buf[1024];
+    int len;
+    if (done || ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    if ((DWORD)ep->ExceptionRecord->ExceptionAddress < 0x401000 || (DWORD)ep->ExceptionRecord->ExceptionAddress > 0x6f0000)
+        return EXCEPTION_CONTINUE_SEARCH;
+    done = 1;
+    logf_("CRASH en %p (lee/escribe %08lx), modo %lu, eax=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx",
+          ep->ExceptionRecord->ExceptionAddress, (DWORD)ep->ExceptionRecord->ExceptionInformation[1],
+          *(DWORD *)ADDR_MODE_CURRENT, ep->ContextRecord->Eax, ep->ContextRecord->Ecx, ep->ContextRecord->Edx,
+          ep->ContextRecord->Esi, ep->ContextRecord->Edi);
+    sp = (DWORD *)ep->ContextRecord->Esp;
+    len = snprintf(buf, sizeof buf, "pila:");
+    for (i = 0; i < 400 && n < 24 && !IsBadReadPtr(sp + i, 4); i++)
+        if (sp[i] > 0x401000 && sp[i] < 0x6e0000 && len < (int)sizeof buf - 12) {
+            len += snprintf(buf + len, sizeof buf - len, " %08lx", sp[i]); n++;
+        }
+    logf_("%s", buf);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* ---- Tecla para activar/desactivar el coop ---- */
+static DWORD WINAPI key_thread(LPVOID p)
+{
+    int was = 0;
+    (void)p;
+    for (;;) {
+        DWORD pid = 0;
+        HWND fg = GetForegroundWindow();
+        int down = g_toggleKey && (GetAsyncKeyState(g_toggleKey) & 0x8000);
+        if (fg) GetWindowThreadProcessId(fg, &pid);
+        if (down && !was && pid == GetCurrentProcessId()) {
+            g_enabledNow = !g_enabledNow;
+            MessageBeep(g_enabledNow ? MB_OK : MB_ICONHAND);   /* sonido distinto para activar / desactivar */
+            logf_("coop %s con la tecla (se aplica en la siguiente mision)", g_enabledNow ? "ACTIVADO" : "DESACTIVADO");
+        }
+        was = down;
+        {
+            static int was10;
+            int d10 = GetAsyncKeyState(VK_F10) & 0x8000;
+            if (g_log && d10 && !was10 && pid == GetCurrentProcessId()) {
+                MessageBeep(MB_OK);
+                logf_("=== F10: volcado (modo %lu) ===", *(DWORD *)ADDR_MODE_CURRENT);
+                dump_block("jugador local", g_lastLocal, 0x2c0);
+                dump_block("personaje", g_lastActor, 0x340);
+            }
+            was10 = d10;
+        }
+        {
+            static int was11;
+            int d11 = GetAsyncKeyState(VK_F11) & 0x8000;
+            if (g_online && d11 && !was11 && pid == GetCurrentProcessId() && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+                MessageBeep(MB_ICONHAND);
+                InterlockedExchange(&g_suicideReq, 1);
+                logf_("=== F11: suicidio (prueba) ===");
+            }
+            was11 = d11;
+        }
+        {   /* diagnostico del anunciador de partidas de GameSpy (QR2) */
+            static int lastQr = -1;
+            int qr = *(BYTE *)0x780de6;
+            if (qr != lastQr) { logf_("red: anunciador QR2 %s", qr ? "ACTIVO" : "inactivo"); lastQr = qr; }
+        }
+        Sleep(30);
+    }
+    return 0;
+}
+
+/* Para otros plugins (XInputPad): 1 si la partida actual es coop */
+__declspec(dllexport) int CoopIsActive(void)
+{
+    return !IsBadReadPtr((void *)ADDR_MODE_CURRENT, 4) && *(DWORD *)ADDR_MODE_CURRENT == 2;
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
+{
+    static const BYTE eLoad[] = {0x8b, 0x15, 0x40, 0x70, 0x75, 0x00};
+    static const BYTE eCtrl[] = {0x8a, 0x0d, 0xc8, 0x8c, 0x81, 0x00};
+    (void)r;
+    if (reason == DLL_PROCESS_ATTACH) {
+        char *sl;
+        DisableThreadLibraryCalls(h);
+        GetModuleFileNameA(h, g_dir, sizeof g_dir);
+        if ((sl = strrchr(g_dir, '\\'))) sl[1] = 0;
+        load_config();
+        CreateMutexA(NULL, FALSE, "SniperElite.Coop.Instancia");
+        g_secondInstance = GetLastError() == ERROR_ALREADY_EXISTS;
+        g_enabledNow = g_enabled;
+        logf_("SniperElite.Coop v" COOP_VERSION " (coop %s)", g_enabled ? "activado" : "desactivado");
+        oLoad = (PFN_LOAD)detour(ADDR_FILE_LOADER, hkLoad, 6, eLoad);
+        if (!oLoad) return TRUE;   /* exe no reconocido: no hacer nada mas */
+        oGetCtrl = (PFN_GETCTRL)detour(ADDR_GET_CONTROLS, hkGetCtrl, 6, eCtrl);
+        if (g_online) {
+            static const BYTE eType[] = {0x8b, 0x44, 0x24, 0x04, 0xa3, 0xb0, 0x33, 0x7e, 0x00};
+            static const BYTE eData[] = {0x8b, 0x44, 0x24, 0x04, 0x56, 0x57};
+            oSetType = (PFN_SETTYPE)detour(0x60d340, (void *)hkSetType, 9, eType);
+            oCopyAll = (PFN_COPYALL)detour(0x60d360, (void *)hkCopyAll, 6, eData);
+            oSetMode = (PFN_SETMODE)detour(0x60d390, (void *)hkSetMode, 6, eData);
+            {
+                static const BYTE eSb[] = {0xa0, 0x5c, 0x0f, 0x78, 0x00};
+                oSbType = (PFN_SBTYPE)detour(0x44afa0, (void *)hkSbType, 5, eSb);
+            }
+            if (g_onlineRules == MODE_COOP_NET) {
+                static const BYTE eSp[] = {0xa0, 0xa4, 0x2e, 0x7e, 0x00};
+                patch_mode4_tables();
+                patch_call(0x61d57f, (void *)spawn_isnet);
+                {
+                    static const BYTE eN[] = {0xa0, 0x67, 0x3f, 0x7e, 0x00};
+                    oIsNet = (PFN_ISNETG)detour(0x60d650, (void *)hkIsNet, 5, eN);
+                }
+                {   /* logica de campana en coop en red: estos sitios responden "no es en red" */
+                    static const DWORD sites[] = {
+                        0x4a6fe8,                       /* reloj de la mision */
+                        0x5e4a3d,                       /* gestor de acciones (cargar cuerpos, etc.) */
+                        0x5940a3,                       /* disparadores aleatorios de la mision */
+                        0x57d0a3, 0x57d7d8, 0x57dda2,   /* objetos recogibles (sin reaparicion de DM) */
+                        0x51207a,                       /* inventario */
+                        0x56d4c8,                       /* equipo inicial: el de campana segun la mision, no el de DM */
+                    };
+                    int k;
+                    for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
+                }
+                patch_call_to(0x56f2dd, 0x61d570, (void *)resp_find);
+                patch_call_to(0x591787, 0x60d4e0, (void *)spawn_modemask);
+                patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
+                {
+                    static const BYTE eO[] = {0x51, 0xa0, 0x00, 0x4b, 0x80, 0x00};
+                    oOver = (PFN_OVER)detour(0x617ad0, (void *)hkOver, 6, eO);
+                }
+                oSpec = (PFN_SPEC)detour(0x566a00, (void *)hkSpec, 5, eSp);
+                {
+                    static const BYTE eAs[] = {0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xe0, 0x02, 0x00, 0x00};
+                    oAState = (PFN_ASTATE)detour(0x56e0b0, (void *)hkAState, 9, eAs);
+                }
+            }
+            logf_("online EXPERIMENTAL activado (mision %s): hooks %s", g_onlineLevel,
+                  oSetType && oCopyAll && oSetMode ? "OK" : "FALLARON");
+        }
+        if (g_autoAim) {
+            static const BYTE eEnc[] = {0x56, 0x8b, 0xf1, 0x0f, 0xb7, 0x06};
+            void **vt = (void **)ADDR_LOCAL_VTABLE;
+            DWORD old;
+            if (!IsBadReadPtr(vt, 16) && vt[3] == (void *)0x56b210) {
+                oLocalUpd = (PFN_LOCALUPD)vt[3];
+                VirtualProtect(&vt[3], 4, PAGE_READWRITE, &old);
+                vt[3] = (void *)hkLocalUpd;
+                VirtualProtect(&vt[3], 4, old, &old);
+                oEncode = (PFN_ENCODE)detour(ADDR_CMD_ENCODE, (void *)hkEncode, 6, eEnc);
+                {
+                    static const BYTE eCmd[] = {0x83, 0xec, 0x5c, 0x55, 0x8b, 0x6c, 0x24, 0x64};
+                    oApplyCmd = (PFN_APPLYCMD)detour(0x570aa0, (void *)hkApplyCmd, 8, eCmd);
+                }
+                logf_("autoapuntado: hooks de jugador local y codificador %s", oEncode ? "OK" : "FALLARON");
+            } else logf_("autoapuntado: vtable del jugador local no reconocida");
+        }
+        build_scopes();
+        hook_iat_createfile();
+        hook_iat_wsock();
+        if (g_log) {
+            static const BYTE eG1[] = {0x8b, 0x4c, 0x24, 0x04, 0x8d, 0x44, 0x24, 0x08};
+            static const BYTE eG2[] = {0x81, 0xec, 0x04, 0x04, 0x00, 0x00};
+            AddVectoredExceptionHandler(1, crash_handler);
+            oGameLog1 = (PFN_GLOG)detour(0x60c760, (void *)hkGameLog1, 8, eG1);
+            oGameLog2 = (PFN_GLOG)detour(0x497650, (void *)hkGameLog2, 6, eG2);
+            {
+                static const BYTE eA[] = {0x81, 0xec, 0xac, 0x08, 0x00, 0x00};
+                static const BYTE eS[] = {0x83, 0xec, 0x3c, 0x53, 0x8b, 0x5c, 0x24, 0x44};
+                oAssert = (PFN_ASSERT)detour(0x497330, (void *)hkAssert, 6, eA);
+                static const BYTE eP[] = {0x56, 0x8b, 0xf1, 0x8b, 0x86, 0x8c, 0x02, 0x00, 0x00};
+                oSpawn = (PFN_SPAWN)detour(0x61d7c0, (void *)hkSpawn, 8, eS);
+                {
+                    static const BYTE eI[] = {0x51, 0xa0, 0x23, 0x13, 0x7d, 0x00};
+                    oIAdd = (PFN_IADD)detour(0x512020, (void *)hkIAdd, 6, eI);
+                }
+                {
+                    static const BYTE eC[] = {0x64, 0xa1, 0x00, 0x00, 0x00, 0x00};
+                    oCanSpawn = (PFN_CANSPAWN)detour(0x591700, (void *)hkCanSpawn, 6, eC);
+                }
+                oPState = (PFN_PSTATE)detour(0x56b0a0, (void *)hkPState, 9, eP);
+                {
+                    static const BYTE eT[] = {0x55, 0x56, 0x57, 0x8b, 0xf1};
+                    oTele = (PFN_TELE)detour(0x56df90, (void *)hkTele, 5, eT);
+                }
+            }
+        }
+        CreateThread(NULL, 0, key_thread, NULL, 0, NULL);
+        logf_("listo");
+    }
+    return TRUE;
+}

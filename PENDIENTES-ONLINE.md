@@ -1,0 +1,74 @@
+# Coop online: estado y errores conocidos
+
+Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
+
+Última prueba: **v1.3-exp41** (2026-11-28). Instalada sin probar: **v1.3-exp42**.
+
+## Funciona
+
+- La partida LAN aparece en la lista, el cliente se une y la misión de campaña carga en ambos.
+- **Equipo inicial de campaña** (exp35): rifle según la misión (G43 → SVT desde Missing Contact → Nagant desde Cut Communications) con 5/100, P-38, granadas, botiquines, roca, binoculares. Igual en ambos jugadores.
+- La munición se gasta bien y los botiquines curan.
+- Al reaparecer, cada jugador recibe otra vez el equipo inicial.
+- Reanimar al compañero funciona, y el reanimado puede moverse.
+- Los NPC de la campaña aparecen donde deben, incluidos algunos de ambiente que antes faltaban.
+- Las cinemáticas se activan a la vez en ambos jugadores.
+- Algunas músicas de eventos concretos sí suenan.
+- La bomba de tiempo se puede lanzar y explota con su cronómetro.
+- El contador de puntos coop funciona.
+- **Aparición en los puntos de la campaña** (exp41): al empezar y al reaparecer, los jugadores salen en los puntos de inicio de la misión, juntos. Probado en Karlshorst, Missing Contact y Nordsig HW Plant.
+- Los jugadores se mueven bien después de Ready.
+- Nordsig HW Plant se puede completar entera, incluidas las bombas de tiempo para destruir las puertas.
+- En Missing Contact los rusos atacan bien a los jugadores y reaccionan a las granadas.
+
+## Errores conocidos (sin prioridad todavía)
+
+### Jugadores
+1. **Aparición: dos jugadores en el mismo punto.** A veces un jugador reaparece encima del otro y los dos quedan trabados (sin poder desplazarse) hasta forzar otra reaparición. *exp42: un punto con otro jugador vivo a menos de 1,5 m se descarta y se usa el siguiente. Falta probar.*
+2. **Inmóviles al empezar**: en exp41 ya no pasó (probablemente era la aparición fuera del mapa). Falta confirmarlo en Missing Contact y Meet the Courier.
+24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
+25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones).
+3. **Aviso de reaparecer** ("Click and hold LMB to join the game"): hay que quitarlo. El clic para reaparecer casi nunca funciona; solo se reaparece por tiempo, y eso está bien.
+4. **Inventario entre sub-misiones**: en la campaña se conserva dentro de la misma operación y solo se reinicia al cambiar de operación. En online cada misión empieza con el equipo completo.
+5. **Objetos recogidos**: al morir se pierden. Es una preferencia, no un error.
+6. **Animaciones de muerte** mezcladas entre las de campaña y el ragdoll del multijugador (NPC y jugadores).
+7. **Cámara de bala** desactivada.
+
+### NPC / IA
+8. Los NPC **atacan de forma irregular** (exp41). Muchos fijan al jugador con la mirada o la puntería, lo siguen si se aleja, pero solo disparan a veces ("cuando quieren"). Otros no disparan nunca. Un NKVD atacó al jugador 2, recibió un disparo y dejó de atacar. En Karlshorst los rusos casi no atacan; en Missing Contact sí. En el Reichstag los centinelas oyen los pasos y los disparos, pero no ven a los jugadores, así que no disparan. *Dejarlo para el final: útil para probar.*
+9. Los NPC no reaccionan a las granadas lanzadas hacia ellos (los rusos de Missing Contact sí reaccionan).
+10. **Faltan NPC** al principio de algunas misiones ("Meet the Courier").
+11. Algunos NPC llevan la **skin de jugador online**.
+20. Los NPC rusos y alemanes no se atacan entre sí, como sí hacen en la campaña (Karlshorst, batalla del Reichstag).
+21. En "infiltrarse en la plaza" los alemanes detectan al jugador, pero no lo atacan.
+26. **Los enemigos no sueltan armas** al morir, o las sueltan en otro sitio: aparecen en el minimapa.
+
+### Misión / guion
+12. **Acción bloqueada**: no se puede cargar al compañero herido (es esencial en Karlshorst) ni plantar TNT, cargas o trampas de cable. La TNT del nivel actúa como mina de proximidad.
+13. **Reloj de misión** parado en 0. Los **tanques** no atacan: en Karlshorst el ruso apareció en otro sitio, pero no hace nada; en el Reichstag uno sigue al jugador con el cañón, pero no dispara.
+14. **Objetivos**: el texto se queda fijo en "Compass pointer: Objective 1" y la lista de objetivos sale vacía. Los textos de aviso de objetivos solo le salen al host; deben salirle también al jugador 2.
+15. **Música de combate** (al romperse el sigilo y llegar la oleada de enemigos) no suena; solo suena el ambiente.
+27. **Cada baja suena como "objetivo completado"**, y ese sonido corta del todo la música de ambiente. Rompe la inmersión.
+16. **French Cathedral** pasa a deathmatch y nadie aparece.
+
+### Flujo de partida
+17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant).
+18. Restart no recarga la misión; Change Map a veces se cuelga (0x4af2b0).
+19. **Cargar partida** está roto: no lleva al nivel ni al estado guardado.
+22. Al fallar la misión y elegir **Reiniciar misión**, se cae el servidor (no el juego).
+
+### Combate
+23. El **daño de la pistola** a los NPC está reducido (de cerca hacen falta 3–4 disparos, en la campaña basta 1). Probablemente son las reglas de daño del multijugador.
+
+### Herramientas de prueba
+- **F10** (solo con `Log=1`): volcado del jugador local y de su personaje en el registro.
+- **F11**: suicidio del jugador de esa ventana (solo coop en red).
+
+### Notas de las pruebas
+- Equipo de los personajes (+0x08): en red los jugadores son del equipo 1; el **3 es el bando NKVD/ruso**. Forzar el 3 (exp39/40) los hizo rusos: los NPC seguían ignorándolos y el autoapuntado dejó de funcionar. Revertido en exp41. El equipo no es lo que impide a la IA atacar.
+- Puntos de aparición: el single player usa los de menor prioridad del nivel (en Karlshorst (130.2, -0.2, -196.5)). En red, 0x591700 los rechaza y el juego usa posiciones de respaldo (en Reichstag y Nordsig, fuera del mapa). exp41 los fuerza cuando llevan 5 s sin usarse; exp42 además descarta los ocupados por otro jugador (posición del personaje en +0x70).
+- Debajo del mapa: algunas misiones (Reichstag, abandonar la plaza) crean ahí a los NPC de refuerzo y los teletransportan a su sitio. Se nota solo cuando el destino está delante de la mira.
+
+### Ideas para el futuro (no son errores)
+- Que los objetos del mapa reaparezcan con el tiempo.
+- Conservar los objetos recogidos al morir.
