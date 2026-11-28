@@ -25,8 +25,9 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp54"
-static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
+#define COOP_VERSION "1.3-exp55"
+static int g_objFrames, g_objRetried;
+static void *g_seenTrig[512];   /* zonas ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -310,6 +311,7 @@ static char __cdecl hkLoad(const char *name)
         if (strstr(name, "nvironment")) {
             memset(g_pActors, 0, sizeof g_pActors);
             g_objFrames = 0; g_objRetried = 0;
+            memset(g_seenTrig, 0, sizeof g_seenTrig);
             g_csLogs = 0;
         }
         if (strstr(name, "nvironment"))
@@ -862,12 +864,25 @@ static void __cdecl hkMStart(int m)
  * vivos). Los muros invisibles del coop y escondites como el de "Abandonar la plaza" esperan a
  * todos; en coop en red, con 3-4 jugadores cada uno a su aire, se tratan como "algun jugador".
  * +0x38 = estado (jugadores dentro) tras la comprobacion. */
+/* diagnostico: primera vez que se revisa cada zona (tipo, datos y posicion) */
+static int seen_trigger(void *t)
+{
+    int i;
+    for (i = 0; i < 512; i++) {
+        if (g_seenTrig[i] == t) return 1;
+        if (!g_seenTrig[i]) { g_seenTrig[i] = t; return 0; }
+    }
+    return 1;
+}
 typedef void (__fastcall *PFN_VTRIG)(void *, void *, int);
 static PFN_VTRIG oVTrig;
 static int g_vtLogs;
 static void __fastcall hkVTrig(void *self, void *unused, int fire)
 {
     BYTE *t = (BYTE *)self;
+    if (g_log && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && t && !IsBadReadPtr(t, 0x48) && !seen_trigger(self))
+        logf_("zona de volumen %p: tipo %ld, caja (%.1f, %.1f, %.1f)-(%.1f, %.1f, %.1f)", self, *(long *)(t + 0x40),
+              *(float *)(t + 0x20), *(float *)(t + 0x24), *(float *)(t + 0x28), *(float *)(t + 0x2c), *(float *)(t + 0x30), *(float *)(t + 0x34));
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && t && !IsBadWritePtr(t + 0x38, 12)
         && *(DWORD *)(t + 0x40) == 1) {
         BYTE before = t[0x38];
@@ -894,6 +909,9 @@ static int g_ptLogs;
 static void __fastcall hkPTrig(void *self, void *unused)
 {
     BYTE *t = (BYTE *)self;
+    if (g_log && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && t && !IsBadReadPtr(t, 0x48) && !seen_trigger(self))
+        logf_("zona de proximidad %p: modo jugadores %ld, condicion %ld, radio %.1f, punto (%.1f, %.1f, %.1f)", self,
+              *(long *)(t + 0x34), *(long *)(t + 0x38), *(float *)(t + 0x2c), *(float *)(t + 0x20), *(float *)(t + 0x24), *(float *)(t + 0x28));
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && t && !IsBadWritePtr(t + 0x30, 8)
         && *(DWORD *)(t + 0x34) == 0) {
         BYTE before = t[0x30];
@@ -1312,6 +1330,11 @@ static DWORD WINAPI key_thread(LPVOID p)
                 logf_("=== F10: volcado (modo %lu) ===", *(DWORD *)ADDR_MODE_CURRENT);
                 dump_block("jugador local", g_lastLocal, 0x2c0);
                 dump_block("personaje", g_lastActor, 0x340);
+                if (g_lastActor && !IsBadReadPtr((BYTE *)g_lastActor + 4, 4) && !IsBadReadPtr(*(BYTE **)((BYTE *)g_lastActor + 4), 12)) {
+                    BYTE *a = (BYTE *)g_lastActor, *vb = *(BYTE **)(a + 4), *node;
+                    if (!IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4) && (node = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc)) && !IsBadReadPtr(node + 8, 12))
+                        logf_("F10: posicion del personaje (%.1f, %.1f, %.1f)", *(float *)(node + 8), *(float *)(node + 0xc), *(float *)(node + 0x10));
+                }
             }
             was10 = d10;
         }
