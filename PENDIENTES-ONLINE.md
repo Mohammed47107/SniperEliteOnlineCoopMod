@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp51** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp54**.
+Última prueba: **v1.3-exp54** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp55**.
 
 ## Funciona
 
@@ -32,7 +32,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 32. Al volver a unirse tras un cambio de misión, el jugador 2 apareció encima del jugador 1 y quedó trabado un momento; se destrabó solo.
 33. **El jugador 2 se desconecta solo** a mitad de misión (level06a, exp50): vuelve al menú sin que nadie lo saque, justo después del aviso `Anim 'unknown' not found`.
 34. **Muros invisibles entre zonas**: a mitad de cada mapa (o cada cierta distancia) hay barreras invisibles que solo se pueden cruzar cuando todos los jugadores están juntos (como en el coop local, para no separarse). Hay que quitarlas en online: con varios jugadores corta la fluidez para moverse por el mapa.
-*exp53 (34 y 35): las zonas de activación de Snipe (VolumeTrigger, 0x594c40) tienen un tipo en +0x40: 0 = algún jugador dentro, 1 = todos los jugadores vivos dentro. En coop en red, el tipo 1 se trata como tipo 0, y el registro anota cada zona "todos los jugadores" que se activa. Los muros invisibles no son estas zonas (exp53: un jugador solo oye "I think I should wait here" y no pasa). Son triggers de proximidad (ProximityTrigger, 0x593580): con +0x34 = 0 exigen que todos los jugadores vivos estén juntos (cada pareja a menos del radio de +0x2c). exp54 omite esa exigencia en coop en red. Falta probar los muros y la granada del escondite.*
+*exp53 (34 y 35): las zonas de activación de Snipe (VolumeTrigger, 0x594c40) tienen un tipo en +0x40: 0 = algún jugador dentro, 1 = todos los jugadores vivos dentro. En coop en red, el tipo 1 se trata como tipo 0, y el registro anota cada zona "todos los jugadores" que se activa. Los muros invisibles no son estas zonas (exp53: un jugador solo oye "I think I should wait here" y no pasa). Son triggers de proximidad (ProximityTrigger, 0x593580): con +0x34 = 0 exigen que todos los jugadores vivos estén juntos (cada pareja a menos del radio de +0x2c). exp54 omite esa exigencia en coop en red, pero el muro siguió igual (otro diálogo del tipo "no puedo alejarme de mis compañeros", van rotando) y no se activó ninguna zona: el muro es otro mecanismo o lo abre otra cosa. exp55 anota cada zona de volumen y de proximidad del mapa (tipo, posición) y F10 anota la posición del personaje, para ver qué hay junto al muro.*
 35. **Zonas que exigen a todos los jugadores** (Abandonar la plaza): para terminar hay que esconderse en un agujero donde solo caben 2. Con 4 jugadores vivos es imposible, porque el juego exige que todos los jugadores vivos estén dentro. Funciona si los demás no cuentan: en exp51, tras sacar a un jugador de la partida (1 menos) y matar a otro con F11, los 2 escondidos completaron la misión. Hay que cambiar la condición en online (por ejemplo: basta con 1 o 2 jugadores dentro). Probablemente es el mismo mecanismo que los muros invisibles (34). Ojo: en la campaña y en el coop de consola hay un evento con guion que hace fallar la misión (una granada hace explotar el escondite) si no están todos dentro. La regla nueva tiene que evitar ese evento con los jugadores que no caben (por ejemplo, contar como "todos" solo a los que caben, o a los que están cerca del escondite).
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
 25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.
@@ -56,7 +56,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 13. **Reloj de misión** parado en 0. Los **tanques** no atacan: en Karlshorst el ruso apareció en otro sitio, pero no hace nada; en el Reichstag uno sigue al jugador con el cañón, pero no dispara.
 14. **Objetivos** (exp48: el anfitrión sí carga los objetivos de la misión —6 en Karlshorst, 14 en Nordsig HW Plant—; el jugador 2 carga 0, porque las entidades de objetivo solo existen en el servidor): el texto se queda fijo en "Compass pointer: Objective 1" y la lista de objetivos sale vacía. Los textos de aviso de objetivos solo le salen al host; deben salirle también al jugador 2.
 30. **Tab (mapa)** abre el menú del modo online, igual que Escape, en vez del mapa/inteligencia de la campaña. En ese modo Tab sería la tabla de jugadores, que no está implementada.
-15. **Música de combate** (al romperse el sigilo y llegar la oleada de enemigos) no suena; solo suena el ambiente.
+15. **Música de combate** (al romperse el sigilo y llegar la oleada de enemigos) no suena; solo suena el ambiente. *Causa probable: la función de intensidad de la música (0x4a72c0, Snipe_Music_System) devuelve 0 de entrada si la partida es en red (0x60d650).*
 27. **Cada baja suena como "objetivo completado"**, y ese sonido corta del todo la música de ambiente. Rompe la inmersión.
 
 ### Flujo de partida
