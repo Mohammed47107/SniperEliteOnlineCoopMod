@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp49** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp50**.
+Última prueba: **v1.3-exp50** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp51**.
 
 ## Funciona
 
@@ -18,6 +18,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - El contador de puntos coop funciona.
 - **Aparición en los puntos de la campaña** (exp41): al empezar y al reaparecer, los jugadores salen en los puntos de inicio de la misión, juntos. Probado en Karlshorst, Missing Contact y Nordsig HW Plant.
 - Los jugadores se mueven bien después de Ready.
+- **Misión fallida** (exp50): se reinicia la misma misión para los dos jugadores, como en la campaña.
 - Al reaparecer, un punto con el compañero encima se salta y se usa el siguiente (exp46: radio de 0,5 m en el mismo piso; probado en Karlshorst, level02d y French Cathedral).
 - French Cathedral (level03d) ya no pasa a deathmatch y los dos aparecen en el inicio de la misión.
 - Nordsig HW Plant se puede completar entera, incluidas las bombas de tiempo para destruir las puertas.
@@ -27,6 +28,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 
 ### Jugadores
 2. **Inmóviles al empezar**: en exp41 ya no pasó (probablemente era la aparición fuera del mapa). Falta confirmarlo en Missing Contact y Meet the Courier.
+32. Al volver a unirse tras un cambio de misión, el jugador 2 apareció encima del jugador 1 y quedó trabado un momento; se destrabó solo.
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
 25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.
 3. **Aviso de reaparecer** ("Click and hold LMB to join the game"): hay que quitarlo. El clic para reaparecer casi nunca funciona; solo se reaparece por tiempo, y eso está bien.
@@ -53,8 +55,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 27. **Cada baja suena como "objetivo completado"**, y ese sonido corta del todo la música de ambiente. Rompe la inmersión.
 
 ### Flujo de partida
-17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant). **Causa (exp48):** en un jugador, el servidor local (0x614d80) ve la misión terminada y pide el resumen y la siguiente misión (0x6137d0); en red esa función no se ejecuta. exp49 lo pedía con la función de un jugador: al fallar, el anfitrión reinició la misión (con su cinemática), pero el jugador 2 quedó en el mapa anterior ("The host is playing a different map", y al aceptar se reconecta). exp50 usa la de red (la del cambio de mapa votado), que llega a todos: fallida → reinicia la misma misión; cumplida → la siguiente de la campaña. Todavía sin la pantalla de resumen (cumplida/fallida, estadísticas). Falta probar. Falta probar.
-31. **Misión fallida sin efecto**: en Nordsig HW Plant la bomba de tiempo explotó antes de tiempo (los NPC le tiraron granadas) y la misión se marcó como fallida, como en la campaña, pero el juego siguió como si nada. Misma causa que el 17; exp49 lo trata igual (el anfitrión pide el resumen de misión fallida). Falta probar.
+17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant). **Causa (exp48):** en un jugador, el servidor local (0x614d80) ve la misión terminada y pide el resumen y la siguiente misión (0x6137d0); en red esa función no se ejecuta. exp50: fallida → reinicia la misma misión en los dos (funciona); cumplida → pasa a la siguiente de la campaña (Nordsig HW Plant → Ayuda a la OSS, funciona en el anfitrión), pero el jugador 2 recibe SNIPE_TERMINATED_SERVER_CLIENT_NOT_IN_GAME y tiene que volver a unirse. exp51 usa el avance completo del servidor, igual que el cambio de mapa votado (que el jugador 2 sí sigue). Todavía sin la pantalla de resumen. Falta probar. Falta probar.
 28. **Fin de misión sin menú** (Supply Raid, level02b): al completarla no sale el menú (cargar, estadísticas, reiniciar, continuar); el juego sigue en el nivel. El registro muestra, justo al final, que falta la animación `human_special_vehicle_rideincar_rest` (el personaje subiendo al vehículo) y un texto localizado. Seguramente el final espera a esa escena con el personaje de multijugador.
 29. **Supply Raid (level02b) no se puede completar** (exp47): un objetivo se traba y no se sabe cuál, porque la lista de objetivos sale vacía (14). La misión nunca llega a marcarse como cumplida. Único aviso del juego: `More owners than walk targets` (Snipe_ServerEntity_Event_GroupGoal.cpp), al repartir destinos a un grupo de NPC.
 18. Restart no recarga la misión; Change Map a veces se cuelga (0x4af2b0).

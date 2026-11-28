@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp50"
+#define COOP_VERSION "1.3-exp51"
 static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -890,8 +890,13 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
         }
         logf_("fin de mision: %s; mision %ld -> %ld (se manda a todos los jugadores)",
               ok ? "CUMPLIDA" : *(BYTE *)0x7ae2e0 ? "FALLIDA" : "otra causa", cur, next);
-        if (next != cur) ((void (__cdecl *)(long))0x4a5db0)(next);
-        ((void (__cdecl *)(void))0x615390)();
+        /* como el cambio de mapa votado (que el jugador 2 sigue bien): mapa votado = la mision
+         * elegida (0x75dc60) y avance completo del servidor (0x617d90: 0x615470 fija la mision y
+         * prepara a los clientes, 0x615390 manda el mensaje, 0x617a70). Solo 0x615390 (exp50)
+         * dejaba al jugador 2 fuera de la partida al cambiar de mision. */
+        *(long *)0x75dc60 = next;
+        ((void (__cdecl *)(void))0x617d90)();
+        *(long *)0x75dc60 = -1;
         *(BYTE *)0x804a20 = 1;
     }
     g_curLocal = (self && !IsBadReadPtr((BYTE *)self + 0x70, 4)) ? *(int *)((BYTE *)self + 0x70) : -1;
