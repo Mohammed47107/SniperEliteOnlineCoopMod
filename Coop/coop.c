@@ -25,9 +25,10 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp62"
+#define COOP_VERSION "1.3-exp63"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
+static void *g_wallSeen[16];         /* muros del coop ya anotados */
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -313,6 +314,7 @@ static char __cdecl hkLoad(const char *name)
             memset(g_pActors, 0, sizeof g_pActors);
             g_objFrames = 0; g_objRetried = 0;
             memset(g_seenTrig, 0, sizeof g_seenTrig);
+            memset(g_wallSeen, 0, sizeof g_wallSeen);
             memset(g_seenPS, 0, sizeof g_seenPS);
             g_csLogs = 0;
         }
@@ -1409,6 +1411,49 @@ static void wp_dump(void)
     memset(g_wp, 0, sizeof g_wp); g_wpOver = 0;
 }
 
+/* Muros del coop: planos invisibles enormes y finos (bandera 0x2000: chocan con jugadores y NPC)
+ * que parten el mapa para que nadie se aleje de sus companeros (en Karlshorst: 259 m x 21 m x
+ * 0,2 m en z = -111,8). La logica del coop los reactiva cada frame, asi que en coop en red se
+ * quitan de la lista de candidatos de choque: 0x6308c0 es la funcion que anade cada objeto
+ * dinamico (indice) a esa lista; se sustituye en sus 4 llamadas (push 0x6308c0). */
+static int is_coop_wall(BYTE *o)
+{
+    float *b, dx, dy, dz, lng, thin;
+    if (!o || IsBadReadPtr(o, 0x58) || !(*(DWORD *)(o + 0x54) & 0x2000)) return 0;
+    b = (float *)(o + 0x38);
+    dx = b[1] - b[0]; dy = b[3] - b[2]; dz = b[5] - b[4];
+    lng = dx > dz ? dx : dz; thin = dx < dz ? dx : dz;
+    return lng >= 60.0f && thin <= 1.0f && dy >= 3.0f;
+}
+typedef void *(__fastcall *PFN_PHYSGET)(void *, void *, int);
+static int __cdecl wall_cb(int idx)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        BYTE *o = (BYTE *)((PFN_PHYSGET)0x635ad0)((void *)0x75eae0, NULL, idx & 0xffff);
+        if (is_coop_wall(o)) {
+            int k;
+            for (k = 0; k < 16 && g_wallSeen[k] && g_wallSeen[k] != o; k++) ;
+            if (k < 16 && !g_wallSeen[k]) {
+                float *b = (float *)(o + 0x38);
+                g_wallSeen[k] = o;
+                logf_("muro del coop ignorado: objeto %p (id %08lx) caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f)", o, *(DWORD *)(o + 4),
+                      b[0], b[1], b[2], b[3], b[4], b[5]);
+            }
+            return *(int *)0x819490 < 0x80;
+        }
+    }
+    return ((int (__cdecl *)(int))0x6308c0)(idx);
+}
+static void patch_push(DWORD at, DWORD expect, void *fn)
+{
+    BYTE *p = (BYTE *)at;
+    DWORD old;
+    if (IsBadReadPtr(p, 5) || p[0] != 0x68 || *(DWORD *)(p + 1) != expect) { logf_("ERROR: push inesperado en %08lx", at); return; }
+    VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &old);
+    *(DWORD *)(p + 1) = (DWORD)fn;
+    VirtualProtect(p, 5, old, &old);
+}
+
 /* 0x633c50 = resolver colisiones de un cuerpo (cdecl). Al juntar candidatos deja la caja de la
  * consulta en 0x819040 (x min/max, y min/max, z min/max), los objetos dinamicos en 0x819060
  * (cuenta 0x819490) y las piezas estaticas en 0x819268 (cuenta 0x819494; caja en +0x38).
@@ -1422,28 +1467,6 @@ static void *g_collSeen[256];
 static int __cdecl hkColl(void *body)
 {
     int r = oColl(body);
-    /* muros del coop: planos invisibles enormes y finos (bandera 0x2000, que choca con jugadores y
-     * NPC) que parten el mapa para que nadie se aleje de sus companeros (en Karlshorst: 259 m x
-     * 21 m x 0,2 m en z = -111,8). En coop en red se apagan con la bandera 0x20, la misma con la
-     * que el motor desactiva objetos (los candidatos con 0x20/0x80 se saltan). */
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
-        int i, n = *(int *)0x819490;
-        if (n > 128) n = 128;
-        for (i = 0; i < n; i++) {
-            BYTE *o = *(BYTE **)(0x819060 + i * 4);
-            float *b, dx, dz, dy, lng, thin;
-            if (!o || IsBadWritePtr(o + 0x38, 0x20)) continue;
-            if (!(*(DWORD *)(o + 0x54) & 0x2000) || (*(DWORD *)(o + 0x54) & 0xa0)) continue;
-            b = (float *)(o + 0x38);
-            dx = b[1] - b[0]; dy = b[3] - b[2]; dz = b[5] - b[4];
-            lng = dx > dz ? dx : dz; thin = dx < dz ? dx : dz;
-            if (lng >= 60.0f && thin <= 1.0f && dy >= 3.0f) {
-                *(DWORD *)(o + 0x54) |= 0x20;
-                logf_("muro del coop apagado: objeto %p (id %08lx) caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f)", o, *(DWORD *)(o + 4),
-                      b[0], b[1], b[2], b[3], b[4], b[5]);
-            }
-        }
-    }
     if (g_collOn) {
         float *q = (float *)0x819040;
         int hit = 0, pk;
@@ -1685,6 +1708,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eCo[] = {0x83, 0xec, 0x10, 0x55, 0x56};
                     oColl = (PFN_COLL)detour(0x633c50, (void *)hkColl, 5, eCo);
+                }
+                {
+                    static const DWORD pushes[] = {0x631a60, 0x63269c, 0x632a35, 0x633cff};
+                    int k;
+                    for (k = 0; k < 4; k++) patch_push(pushes[k], 0x6308c0, (void *)wall_cb);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
