@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp54** (2026-11-28). Última prueba del muro: **v1.3-exp59**.
+Última prueba: **v1.3-exp54** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp60** (F7: objetos de colisión junto al muro).
 
 ## Funciona
 
@@ -76,6 +76,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - Registro de **fin de misión** (exp47, con `Log=1`): cada cambio de las banderas fallida / cumplida / salir y del estado de ronda del servidor.
 - **F10** (solo con `Log=1`): volcado del jugador local y de su personaje en el registro.
 - **F11**: suicidio del jugador de esa ventana (solo coop en red).
+- **F7** (solo con `Log=1`, en el anfitrión): activa/desactiva la anotación de los objetos de colisión que el motor revisa a la altura (Z) del jugador más al norte.
 - **F8** (solo con `Log=1`, en el anfitrión): activa/desactiva la vigilancia por hardware de la posición (Z) de los jugadores; al desactivar, vuelca en el registro qué código la escribió.
 
 ### Notas de las pruebas
