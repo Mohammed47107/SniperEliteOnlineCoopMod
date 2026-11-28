@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp48"
+#define COOP_VERSION "1.3-exp49"
 static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -871,6 +871,23 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
             logf_("objetivos: la mision %ld tenia 0; recargados -> %ld", m, *(long *)0x7ae2b8);
         } else
             logf_("objetivos: mision %ld con %ld objetivos (sin recargar)", m, *(long *)0x7ae2b8);
+    }
+    /* fin de mision: en un jugador, el servidor local (0x614d80, que en red no se ejecuta) ve la
+     * mision terminada (0x4a5a00) y pide la siguiente (0x6137d0: mensaje 0x802f con
+     * cumplida/fallida; el cliente muestra el resumen). En coop en red lo hace el anfitrion
+     * (0x804a14 = servidor activo; 0x804a20 = ya pedido). De momento solo con "cumplida":
+     * "fallida" salta a mitad de mision al morir un jugador (pendiente). */
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && *(BYTE *)0x804a14 && !*(BYTE *)0x804a20) {
+        static int failLogged;
+        if (*(BYTE *)0x7ae2e1 && *(float *)0x7ae2e8 == 0.0f) {
+            logf_("fin de mision: mision CUMPLIDA; el anfitrion pide el resumen y la siguiente mision");
+            ((void (__cdecl *)(void))0x6137d0)();
+            *(BYTE *)0x804a20 = 1;
+        } else if (*(BYTE *)0x7ae2e0 && !failLogged) {
+            failLogged = 1;
+            logf_("fin de mision: marcada como FALLIDA (sin efecto en coop en red por ahora)");
+        }
+        if (!*(BYTE *)0x7ae2e0) failLogged = 0;
     }
     g_curLocal = (self && !IsBadReadPtr((BYTE *)self + 0x70, 4)) ? *(int *)((BYTE *)self + 0x70) : -1;
     oLocalUpd(self, unused);

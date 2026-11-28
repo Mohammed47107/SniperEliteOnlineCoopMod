@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp46** (2026-11-28).
+Última prueba: **v1.3-exp48** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp49**.
 
 ## Funciona
 
@@ -47,13 +47,14 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 ### Misión / guion
 12. **Acción bloqueada**: no se puede cargar al compañero herido (es esencial en Karlshorst) ni plantar TNT, cargas o trampas de cable. La TNT del nivel actúa como mina de proximidad.
 13. **Reloj de misión** parado en 0. Los **tanques** no atacan: en Karlshorst el ruso apareció en otro sitio, pero no hace nada; en el Reichstag uno sigue al jugador con el cañón, pero no dispara.
-14. **Objetivos**: el texto se queda fijo en "Compass pointer: Objective 1" y la lista de objetivos sale vacía. Los textos de aviso de objetivos solo le salen al host; deben salirle también al jugador 2.
+14. **Objetivos** (exp48: el anfitrión sí carga los objetivos de la misión —6 en Karlshorst, 14 en Nordsig HW Plant—; el jugador 2 carga 0, porque las entidades de objetivo solo existen en el servidor): el texto se queda fijo en "Compass pointer: Objective 1" y la lista de objetivos sale vacía. Los textos de aviso de objetivos solo le salen al host; deben salirle también al jugador 2.
 30. **Tab (mapa)** abre el menú del modo online, igual que Escape, en vez del mapa/inteligencia de la campaña. En ese modo Tab sería la tabla de jugadores, que no está implementada.
 15. **Música de combate** (al romperse el sigilo y llegar la oleada de enemigos) no suena; solo suena el ambiente.
 27. **Cada baja suena como "objetivo completado"**, y ese sonido corta del todo la música de ambiente. Rompe la inmersión.
 
 ### Flujo de partida
-17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant).
+17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant). **Causa (exp48):** en un jugador, el servidor local (0x614d80) ve la misión terminada y pide el resumen y la siguiente misión (0x6137d0); en red esa función no se ejecuta. exp49 hace que el anfitrión lo pida cuando la misión se marca como cumplida. Falta probar.
+31. **Misión fallida a mitad de misión** (Nordsig HW Plant, exp48): se marcó como fallida justo cuando cayó el jugador 1, pero el juego siguió. El juego da la misión por fallida cuando todos los jugadores están caídos a la vez (como en el coop local). Si el otro jugador estaba muerto esperando reaparecer, cuenta como caído. Una vez marcada como fallida, ya no puede marcarse como cumplida, así que esa partida no podía terminar bien. Falta decidir qué hacer en coop en red (¿fallar solo si los dos están caídos y nadie puede reaparecer?).
 28. **Fin de misión sin menú** (Supply Raid, level02b): al completarla no sale el menú (cargar, estadísticas, reiniciar, continuar); el juego sigue en el nivel. El registro muestra, justo al final, que falta la animación `human_special_vehicle_rideincar_rest` (el personaje subiendo al vehículo) y un texto localizado. Seguramente el final espera a esa escena con el personaje de multijugador.
 29. **Supply Raid (level02b) no se puede completar** (exp47): un objetivo se traba y no se sabe cuál, porque la lista de objetivos sale vacía (14). La misión nunca llega a marcarse como cumplida. Único aviso del juego: `More owners than walk targets` (Snipe_ServerEntity_Event_GroupGoal.cpp), al repartir destinos a un grupo de NPC.
 18. Restart no recarga la misión; Change Map a veces se cuelga (0x4af2b0).
