@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp57"
+#define COOP_VERSION "1.3-exp58"
 static int g_objFrames, g_objRetried;
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
@@ -1265,6 +1265,21 @@ static void log_stack(const char *what, void *self)
         if (sp[i] > 0x401000 && sp[i] < 0x6e0000 && len < (int)sizeof buf - 12) { len += snprintf(buf + len, sizeof buf - len, " %08lx", sp[i]); n++; }
     logf_("%s (modo %lu)", buf, *(DWORD *)ADDR_MODE_CURRENT);
 }
+/* 0x5b7640 = reproducir frase del jugador (cdecl: frase, entidad, forzar). Diagnostico: quien la
+ * pide (el muro invisible del coop dice "I think I should wait here"). */
+typedef void (__cdecl *PFN_PSPEECH)(int, int, int);
+static PFN_PSPEECH oPSpeech;
+static int g_psLogs;
+static void __cdecl hkPSpeech(int id, int ent, int force)
+{
+    if (g_psLogs < 40) {
+        char what[96];
+        g_psLogs++;
+        snprintf(what, sizeof what, "frase del jugador %d (forzar %d) para", id, force & 0xff);
+        log_stack(what, (void *)ent);
+    }
+    oPSpeech(id, ent, force);
+}
 /* 0x512020 = Inventory::Add(tipo, cantidad, municion) (thiscall, ret 0xc). */
 typedef void (__fastcall *PFN_IADD)(void *, void *, int, int, int);
 static PFN_IADD oIAdd;
@@ -1502,6 +1517,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eI[] = {0x51, 0xa0, 0x23, 0x13, 0x7d, 0x00};
                     oIAdd = (PFN_IADD)detour(0x512020, (void *)hkIAdd, 6, eI);
+                    {
+                        static const BYTE eSp[] = {0x83, 0xec, 0x0c, 0x53, 0x55, 0x56};
+                        oPSpeech = (PFN_PSPEECH)detour(0x5b7640, (void *)hkPSpeech, 6, eSp);
+                    }
                 }
                 {
                     static const BYTE eC[] = {0x64, 0xa1, 0x00, 0x00, 0x00, 0x00};
