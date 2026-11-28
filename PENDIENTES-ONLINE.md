@@ -31,6 +31,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 2. **Inmóviles al empezar**: en exp41 ya no pasó (probablemente era la aparición fuera del mapa). Falta confirmarlo en Missing Contact y Meet the Courier.
 32. Al volver a unirse tras un cambio de misión, el jugador 2 apareció encima del jugador 1 y quedó trabado un momento; se destrabó solo.
 33. **El jugador 2 se desconecta solo** a mitad de misión (level06a, exp50): vuelve al menú sin que nadie lo saque, justo después del aviso `Anim 'unknown' not found`.
+34. **Muros invisibles entre zonas**: a mitad de cada mapa (o cada cierta distancia) hay barreras invisibles que solo se pueden cruzar cuando todos los jugadores están juntos (como en el coop local, para no separarse). Hay que quitarlas en online: con varios jugadores corta la fluidez para moverse por el mapa.
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
 25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.
 3. **Aviso de reaparecer** ("Click and hold LMB to join the game"): hay que quitarlo. El clic para reaparecer casi nunca funciona; solo se reaparece por tiempo, y eso está bien.
