@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp55"
+#define COOP_VERSION "1.3-exp56"
 static int g_objFrames, g_objRetried;
 static void *g_seenTrig[512];   /* zonas ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
@@ -1330,10 +1330,18 @@ static DWORD WINAPI key_thread(LPVOID p)
                 logf_("=== F10: volcado (modo %lu) ===", *(DWORD *)ADDR_MODE_CURRENT);
                 dump_block("jugador local", g_lastLocal, 0x2c0);
                 dump_block("personaje", g_lastActor, 0x340);
-                if (g_lastActor && !IsBadReadPtr((BYTE *)g_lastActor + 4, 4) && !IsBadReadPtr(*(BYTE **)((BYTE *)g_lastActor + 4), 12)) {
-                    BYTE *a = (BYTE *)g_lastActor, *vb = *(BYTE **)(a + 4), *node;
-                    if (!IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4) && (node = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc)) && !IsBadReadPtr(node + 8, 12))
-                        logf_("F10: posicion del personaje (%.1f, %.1f, %.1f)", *(float *)(node + 8), *(float *)(node + 0xc), *(float *)(node + 0x10));
+                {   /* posicion de cada jugador (en el anfitrion estan todos) */
+                    int k;
+                    for (k = 0; k < 8; k++) {
+                        BYTE *a = (BYTE *)g_pActors[k], *vb, *node;
+                        if (!a || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8 || IsBadReadPtr(*(BYTE **)(a + 4), 12)) continue;
+                        vb = *(BYTE **)(a + 4);
+                        if (IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
+                        node = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc);
+                        if (!node || IsBadReadPtr(node + 8, 12)) continue;
+                        logf_("F10: jugador %p (estado %d) en (%.1f, %.1f, %.1f)", a, *(int *)(a + 0x2e0),
+                              *(float *)(node + 8), *(float *)(node + 0xc), *(float *)(node + 0x10));
+                    }
                 }
             }
             was10 = d10;
