@@ -25,9 +25,9 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp56"
+#define COOP_VERSION "1.3-exp57"
 static int g_objFrames, g_objRetried;
-static void *g_seenTrig[512];   /* zonas ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
+static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -312,6 +312,7 @@ static char __cdecl hkLoad(const char *name)
             memset(g_pActors, 0, sizeof g_pActors);
             g_objFrames = 0; g_objRetried = 0;
             memset(g_seenTrig, 0, sizeof g_seenTrig);
+            memset(g_seenPS, 0, sizeof g_seenPS);
             g_csLogs = 0;
         }
         if (strstr(name, "nvironment"))
@@ -928,6 +929,24 @@ static void __fastcall hkPTrig(void *self, void *unused)
     oPTrig(self, unused);
 }
 
+/* 0x592f10 Snipe PlayerStatusTrigger::Condicion (thiscall, devuelve bool): tipo en +0x24
+ * (0-2 postura?, 8 = 0x73619c es 1 u 8, 9 = es 2, 10 = es 4...). Diagnostico de muros de coop. */
+typedef char (__fastcall *PFN_PSTRIG)(void *, void *);
+static PFN_PSTRIG oPSTrig;
+static char __fastcall hkPSTrig(void *self, void *unused)
+{
+    char r = oPSTrig(self, unused);
+    if (g_log && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && self && !IsBadReadPtr((BYTE *)self + 0x24, 4)) {
+        int i;
+        for (i = 0; i < 256 && g_seenPS[i] && g_seenPS[i] != self; i++) ;
+        if (i < 256 && !g_seenPS[i]) {
+            g_seenPS[i] = self;
+            logf_("condicion de jugador %p: tipo %ld -> %d (0x73619c = %ld)", self, *(long *)((BYTE *)self + 0x24), r, *(long *)0x73619c);
+        }
+    }
+    return r;
+}
+
 static void __fastcall hkLocalUpd(void *self, void *unused)
 {
     int prev = g_curLocal;
@@ -1429,6 +1448,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eX[] = {0x83, 0xec, 0x20, 0x56, 0x8b, 0xf1};
                     oPTrig = (PFN_PTRIG)detour(0x593580, (void *)hkPTrig, 6, eX);
+                }
+                {
+                    static const BYTE eS2[] = {0x83, 0xec, 0x0c, 0x56, 0x57};
+                    oPSTrig = (PFN_PSTRIG)detour(0x592f10, (void *)hkPSTrig, 5, eS2);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
