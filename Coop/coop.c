@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp52"
+#define COOP_VERSION "1.3-exp53"
 static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -857,6 +857,32 @@ static void __cdecl hkMStart(int m)
     logf_("mision iniciada: %d [desde %p] -> %ld objetivos", m, ra, *(long *)0x7ae2b8);
 }
 
+/* 0x594c40 Snipe VolumeTrigger::Comprobar(disparar), thiscall, ret 4. El tipo de zona esta en
+ * +0x40: 0 = algun jugador dentro, 1 = TODOS los jugadores vivos dentro (0x5954d0 filtra a los
+ * vivos). Los muros invisibles del coop y escondites como el de "Abandonar la plaza" esperan a
+ * todos; en coop en red, con 3-4 jugadores cada uno a su aire, se tratan como "algun jugador".
+ * +0x38 = estado (jugadores dentro) tras la comprobacion. */
+typedef void (__fastcall *PFN_VTRIG)(void *, void *, int);
+static PFN_VTRIG oVTrig;
+static int g_vtLogs;
+static void __fastcall hkVTrig(void *self, void *unused, int fire)
+{
+    BYTE *t = (BYTE *)self;
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && t && !IsBadWritePtr(t + 0x38, 12)
+        && *(DWORD *)(t + 0x40) == 1) {
+        BYTE before = t[0x38];
+        *(DWORD *)(t + 0x40) = 0;
+        oVTrig(self, unused, fire);
+        *(DWORD *)(t + 0x40) = 1;
+        if (t[0x38] != before && g_vtLogs < 200) {
+            g_vtLogs++;
+            logf_("zona \"todos los jugadores\" %p: %s (cuenta como algun jugador)", self, t[0x38] ? "ACTIVADA" : "desactivada");
+        }
+        return;
+    }
+    oVTrig(self, unused, fire);
+}
+
 static void __fastcall hkLocalUpd(void *self, void *unused)
 {
     int prev = g_curLocal;
@@ -1338,6 +1364,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 }
                 patch_call_to(0x56f2dd, 0x61d570, (void *)resp_find);
                 patch_call_to(0x591787, 0x60d4e0, (void *)spawn_modemask);
+                {
+                    static const BYTE eV[] = {0x83, 0xec, 0x14, 0x53, 0x55, 0x56};
+                    oVTrig = (PFN_VTRIG)detour(0x594c40, (void *)hkVTrig, 6, eV);
+                }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
                     static const BYTE eO[] = {0x51, 0xa0, 0x00, 0x4b, 0x80, 0x00};
