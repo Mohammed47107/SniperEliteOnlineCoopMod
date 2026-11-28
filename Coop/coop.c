@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp51"
+#define COOP_VERSION "1.3-exp52"
 static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -60,9 +60,12 @@ static void logf_(const char *fmt, ...)
         char p[MAX_PATH];
         snprintf(p, sizeof p, "%sSniperElite.Coop.log", g_dir);
         g_logf = _fsopen(p, "w", _SH_DENYWR);
-        if (!g_logf) {   /* otra copia del juego ya lo tiene abierto (prueba online en un solo PC) */
-            snprintf(p, sizeof p, "%sSniperElite.Coop.2.log", g_dir);
-            g_logf = _fsopen(p, "w", _SH_DENYWR);
+        {   /* otra copia del juego ya lo tiene abierto (prueba online en un solo PC): .2, .3, .4 */
+            int n;
+            for (n = 2; !g_logf && n <= 4; n++) {
+                snprintf(p, sizeof p, "%sSniperElite.Coop.%d.log", g_dir, n);
+                g_logf = _fsopen(p, "w", _SH_DENYWR);
+            }
         }
         if (!g_logf) return;
     }
