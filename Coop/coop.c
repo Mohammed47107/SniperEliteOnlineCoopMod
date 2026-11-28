@@ -25,8 +25,9 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp58"
+#define COOP_VERSION "1.3-exp59"
 static int g_objFrames, g_objRetried;
+static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -950,6 +951,7 @@ static char __fastcall hkPSTrig(void *self, void *unused)
 static void __fastcall hkLocalUpd(void *self, void *unused)
 {
     int prev = g_curLocal;
+    g_gameTid = GetCurrentThreadId();
     if (g_suicideReq && InterlockedExchange(&g_suicideReq, 0)) {
         char ok = ((char (__cdecl *)(void))0x606ff0)();
         logf_("F11: suicidio pedido al servidor (%s)", ok ? "enviado" : "rechazado");
@@ -1328,6 +1330,85 @@ static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep)
 }
 
 /* ---- Tecla para activar/desactivar el coop ---- */
+/* F8 (con Log=1): punto de parada por hardware sobre la coordenada Z de cada jugador (anfitrion).
+ * Cada escritura se cuenta por "firma" (instruccion + direcciones de retorno de la pila); al
+ * desactivar se vuelcan en el registro. Sirve para ver que codigo frena al jugador en el muro. */
+typedef struct { DWORD sig[7]; int n; float last; } WPSIG;
+static WPSIG g_wp[96];
+static volatile LONG g_wpOn, g_wpOver;
+static LONG CALLBACK wp_handler(EXCEPTION_POINTERS *ep)
+{
+    CONTEXT *c = ep->ContextRecord;
+    DWORD sig[7] = {0}, *sp, i, k = 1;
+    int j;
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(c->Dr6 & 0xf) || !g_wpOn) return EXCEPTION_CONTINUE_SEARCH;
+    sig[0] = c->Eip;
+    sp = (DWORD *)c->Esp;
+    for (i = 0; i < 96 && k < 7 && !IsBadReadPtr(sp + i, 4); i++)
+        if (sp[i] > 0x401000 && sp[i] < 0x6b0000) sig[k++] = sp[i];
+    for (j = 0; j < 96; j++) {
+        if (!g_wp[j].n) { memcpy(g_wp[j].sig, sig, sizeof sig); g_wp[j].n = 1; break; }
+        if (!memcmp(g_wp[j].sig, sig, sizeof sig)) { g_wp[j].n++; break; }
+    }
+    if (j == 96) g_wpOver++;
+    else {
+        int b;
+        for (b = 0; b < 4; b++) if (c->Dr6 & (1u << b)) {
+            DWORD addr = b == 0 ? c->Dr0 : b == 1 ? c->Dr1 : b == 2 ? c->Dr2 : c->Dr3;
+            if (!IsBadReadPtr((void *)addr, 4)) g_wp[j].last = *(float *)addr;
+        }
+    }
+    c->Dr6 = 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void wp_set(int on)
+{
+    HANDLE th;
+    CONTEXT c;
+    int k, n = 0;
+    if (!g_gameTid) { logf_("F8: hilo del juego desconocido"); return; }
+    th = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, g_gameTid);
+    if (!th) { logf_("F8: no se pudo abrir el hilo del juego"); return; }
+    SuspendThread(th);
+    memset(&c, 0, sizeof c);
+    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    GetThreadContext(th, &c);
+    c.Dr7 = 0; c.Dr0 = c.Dr1 = c.Dr2 = c.Dr3 = 0;
+    if (on) {
+        for (k = 0; k < 8 && n < 4; k++) {
+            BYTE *a = (BYTE *)g_pActors[k], *vb, *node;
+            DWORD addr;
+            if (!a || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8 || IsBadReadPtr(*(BYTE **)(a + 4), 12)) continue;
+            vb = *(BYTE **)(a + 4);
+            if (IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
+            node = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc);
+            if (!node || IsBadReadPtr(node + 8, 12)) continue;
+            addr = (DWORD)(node + 0x10);
+            if (n == 0) c.Dr0 = addr; else if (n == 1) c.Dr1 = addr; else if (n == 2) c.Dr2 = addr; else c.Dr3 = addr;
+            c.Dr7 |= (1u << (n * 2)) | (1u << (16 + n * 4)) | (3u << (18 + n * 4));   /* local, escritura, 4 bytes */
+            logf_("F8: vigilando la Z del jugador %p (%08lx, ahora %.1f)", a, addr, *(float *)addr);
+            n++;
+        }
+    }
+    SetThreadContext(th, &c);
+    ResumeThread(th);
+    CloseHandle(th);
+}
+static void wp_dump(void)
+{
+    int j, done[96] = {0}, r;
+    logf_("F8: escrituras de la Z de los jugadores (desbordadas %ld):", g_wpOver);
+    for (r = 0; r < 96; r++) {
+        int best = -1;
+        for (j = 0; j < 96; j++) if (g_wp[j].n && !done[j] && (best < 0 || g_wp[j].n > g_wp[best].n)) best = j;
+        if (best < 0) break;
+        done[best] = 1;
+        logf_("  %6d x  %08lx | %08lx %08lx %08lx %08lx %08lx %08lx  (ultima Z %.2f)", g_wp[best].n, g_wp[best].sig[0],
+              g_wp[best].sig[1], g_wp[best].sig[2], g_wp[best].sig[3], g_wp[best].sig[4], g_wp[best].sig[5], g_wp[best].sig[6], g_wp[best].last);
+    }
+    memset(g_wp, 0, sizeof g_wp); g_wpOver = 0;
+}
+
 static DWORD WINAPI key_thread(LPVOID p)
 {
     int was = 0;
@@ -1355,6 +1436,27 @@ static DWORD WINAPI key_thread(LPVOID p)
                       f[0], f[1], f[2], f[3], f[4], f[5], f[6], *(float *)0x7ae2e8, r, st);
                 memcpy(lastF, f, 7); lastR = r; lastS = st; init = 1;
             }
+        }
+        {
+            static int was8;
+            int d8 = GetAsyncKeyState(VK_F8) & 0x8000;
+            if (g_log && d8 && !was8 && pid == GetCurrentProcessId()) {
+                MessageBeep(g_wpOn ? MB_ICONHAND : MB_OK);
+                if (!g_wpOn) {
+                    static int veh;
+                    if (!veh) { AddVectoredExceptionHandler(1, wp_handler); veh = 1; }
+                    memset(g_wp, 0, sizeof g_wp); g_wpOver = 0;
+                    g_wpOn = 1;
+                    logf_("=== F8: vigilancia ACTIVADA ===");
+                    wp_set(1);
+                } else {
+                    wp_set(0);
+                    g_wpOn = 0;
+                    logf_("=== F8: vigilancia DESACTIVADA ===");
+                    wp_dump();
+                }
+            }
+            was8 = d8;
         }
         {
             static int was10;
