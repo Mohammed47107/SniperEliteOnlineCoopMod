@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp60"
+#define COOP_VERSION "1.3-exp61"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
@@ -1424,7 +1424,20 @@ static int __cdecl hkColl(void *body)
     int r = oColl(body);
     if (g_collOn) {
         float *q = (float *)0x819040;
-        if (q[4] <= g_collZ + 1.5f && q[5] >= g_collZ - 1.5f) {
+        int hit = 0, pk;
+        for (pk = 0; pk < 8 && !hit; pk++) {   /* consulta de un jugador: su posicion cae dentro de la caja */
+            BYTE *p = (BYTE *)g_pActors[pk], *vb, *node;
+            float x, z;
+            if (!p || IsBadReadPtr(p, 0x2e4) || *(DWORD *)p != 0x7197f8 || IsBadReadPtr(*(BYTE **)(p + 4), 12)) continue;
+            vb = *(BYTE **)(p + 4);
+            if (IsBadReadPtr(p + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
+            node = *(BYTE **)(p + 4 + *(int *)(vb + 8) + 0xc);
+            if (!node || IsBadReadPtr(node + 8, 12)) continue;
+            x = *(float *)(node + 8); z = *(float *)(node + 0x10);
+            if (x >= q[0] - 0.5f && x <= q[1] + 0.5f && z >= q[4] - 0.5f && z <= q[5] + 0.5f) hit = 1;
+        }
+        (void)g_collZ;
+        if (hit) {
             int i, n;
             n = *(int *)0x819494; if (n > 128) n = 128;
             for (i = 0; i < n; i++) {
@@ -1446,8 +1459,11 @@ static int __cdecl hkColl(void *body)
                 for (k = 0; k < 256 && g_collSeen[k] && g_collSeen[k] != o; k++) ;
                 if (k == 256 || g_collSeen[k]) continue;
                 g_collSeen[k] = o;
-                logf_("F7: objeto dinamico %p (vtabla %08lx, id %08lx, banderas %08lx) [cuerpo %p]", o, *(DWORD *)o,
-                      *(DWORD *)(o + 4), *(DWORD *)(o + 0x54), body);
+                logf_("F7: objeto dinamico %p (vtabla %08lx, id %08lx, banderas %08lx) caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f) [cuerpo %p, banderas %08lx]",
+                      o, *(DWORD *)o, *(DWORD *)(o + 4), *(DWORD *)(o + 0x54),
+                      ((float *)(o + 0x38))[0], ((float *)(o + 0x38))[1], ((float *)(o + 0x38))[2], ((float *)(o + 0x38))[3],
+                      ((float *)(o + 0x38))[4], ((float *)(o + 0x38))[5], body,
+                      body && !IsBadReadPtr((BYTE *)body + 0x54, 4) ? *(DWORD *)((BYTE *)body + 0x54) : 0);
             }
         }
     }
@@ -1503,7 +1519,7 @@ static DWORD WINAPI key_thread(LPVOID p)
                     g_collZ = z;
                     memset(g_collSeen, 0, sizeof g_collSeen);
                     g_collOn = 1;
-                    logf_("=== F7: anotando colisiones cerca de Z %.1f ===", z);
+                    logf_("=== F7: anotando colisiones de los jugadores ===");
                 } else {
                     g_collOn = 0;
                     logf_("=== F7: fin ===");
