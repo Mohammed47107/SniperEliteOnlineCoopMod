@@ -18,13 +18,14 @@
 #include <windows.h>
 #include <winsock.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp42"
+#define COOP_VERSION "1.3-exp43"
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -621,6 +622,7 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
             if (!a || a == (BYTE *)actor || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8) continue;
             if (*(int *)(a + 0x2e0) != 2) continue;
             dx = *(float *)(a + 0x70) - pp[0]; dz = *(float *)(a + 0x78) - pp[2];
+            if (g_csLogs < 80) logf_("  otro jugador %p a %.1f m del punto", a, sqrtf(dx * dx + dz * dz));
             if (dx * dx + dz * dz < 1.5f * 1.5f) { r = 0; orig = 2; break; }
         }
     }

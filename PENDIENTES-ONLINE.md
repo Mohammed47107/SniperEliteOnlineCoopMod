@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp41** (2026-11-28). Instalada sin probar: **v1.3-exp42**.
+Última prueba: **v1.3-exp41** (2026-11-28). En prueba: **v1.3-exp42**; instalada para la próxima: **v1.3-exp43** (registra a qué distancia está el otro jugador de cada punto de aparición).
 
 ## Funciona
 
@@ -39,7 +39,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 9. Los NPC no reaccionan a las granadas lanzadas hacia ellos (los rusos de Missing Contact sí reaccionan).
 10. **Faltan NPC** al principio de algunas misiones ("Meet the Courier").
 11. Algunos NPC llevan la **skin de jugador online**.
-20. Los NPC rusos y alemanes no se atacan entre sí, como sí hacen en la campaña (Karlshorst, batalla del Reichstag).
+20. Los NPC de bandos enemigos (rusos y alemanes, resistencia alemana y NKVD) a veces se atacan y a veces no, como en la campaña no pasa (Karlshorst, batalla del Reichstag, abandonar la plaza). Parece el mismo criterio irregular con que atacan a los jugadores (8): probablemente es una sola causa.
 21. En "infiltrarse en la plaza" los alemanes detectan al jugador, pero no lo atacan.
 26. **Los enemigos no sueltan armas** al morir, o las sueltan en otro sitio: aparecen en el minimapa.
 
