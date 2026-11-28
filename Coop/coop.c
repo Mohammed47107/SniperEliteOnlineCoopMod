@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp43"
+#define COOP_VERSION "1.3-exp44"
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
 
@@ -621,12 +621,22 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
             float dx, dz;
             if (!a || a == (BYTE *)actor || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8) continue;
             if (*(int *)(a + 0x2e0) != 2) continue;
-            dx = *(float *)(a + 0x70) - pp[0]; dz = *(float *)(a + 0x78) - pp[2];
-            if (g_csLogs < 80) logf_("  otro jugador %p a %.1f m del punto", a, sqrtf(dx * dx + dz * dz));
+            /* posicion actual: base virtual (actor+4 -> tabla, entrada +8) -> objeto en +0xc,
+             * posicion en +8/+0xc/+0x10 (0x57b8c0 / 0x40dae0). +0x70 no es la posicion actual. */
+            {
+                BYTE *vb, *node;
+                if (IsBadReadPtr(*(BYTE **)(a + 4), 12)) continue;
+                vb = *(BYTE **)(a + 4);
+                if (IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
+                node = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc);
+                if (!node || IsBadReadPtr(node + 8, 12)) continue;
+                dx = *(float *)(node + 8) - pp[0]; dz = *(float *)(node + 0x10) - pp[2];
+            }
+            if (g_csLogs < 200) logf_("  otro jugador %p a %.1f m del punto", a, sqrtf(dx * dx + dz * dz));
             if (dx * dx + dz * dz < 1.5f * 1.5f) { r = 0; orig = 2; break; }
         }
     }
-    if (g_csLogs < 80 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+    if (g_csLogs < 200 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
         BYTE *b = (BYTE *)pt;
         g_csLogs++;
         logf_("punto %p (%.1f, %.1f, %.1f) modos %lx equipos %lx prioridad %ld espera %.1f; personaje %p equipo %ld -> %s%s",

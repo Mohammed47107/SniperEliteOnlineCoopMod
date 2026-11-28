@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp41** (2026-11-28). En prueba: **v1.3-exp42**; instalada para la próxima: **v1.3-exp43** (registra a qué distancia está el otro jugador de cada punto de aparición).
+Última prueba: **v1.3-exp41** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp44**.
 
 ## Funciona
 
@@ -24,7 +24,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 ## Errores conocidos (sin prioridad todavía)
 
 ### Jugadores
-1. **Aparición: dos jugadores en el mismo punto.** A veces un jugador reaparece encima del otro y los dos quedan trabados (sin poder desplazarse) hasta forzar otra reaparición. *exp42: un punto con otro jugador vivo a menos de 1,5 m se descarta y se usa el siguiente. Falta probar.*
+1. **Aparición: dos jugadores en el mismo punto.** A veces un jugador reaparece encima del otro y los dos quedan trabados (sin poder desplazarse) hasta forzar otra reaparición. *exp42 descarta un punto con otro jugador vivo a menos de 1,5 m, pero leía mal la posición (+0x70 es un punto fijo, no la posición actual): en exp43 un jugador volvió a aparecer superpuesto. exp44 lee la posición real. Falta probar.*
 2. **Inmóviles al empezar**: en exp41 ya no pasó (probablemente era la aparición fuera del mapa). Falta confirmarlo en Missing Contact y Meet the Courier.
 24. **Congelado tras una cinemática**: en Nordsig HW Plant, al acabar la cinemática del tanque de agua pesada, el jugador que la activó queda congelado hasta reaparecer.
 25. **Autoapuntado** sin funcionar en online (dejó de funcionar hace varias versiones). El registro muestra que el sistema sí corre para el jugador 1 (modo 1, encuentra candidatos), pero nunca llega a fijar el objetivo.
@@ -67,7 +67,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 
 ### Notas de las pruebas
 - Equipo de los personajes (+0x08): en red los jugadores son del equipo 1; el **3 es el bando NKVD/ruso**. Forzar el 3 (exp39/40) los hizo rusos: los NPC seguían ignorándolos y el autoapuntado dejó de funcionar. Revertido en exp41. El equipo no es lo que impide a la IA atacar.
-- Puntos de aparición: el single player usa los de menor prioridad del nivel (en Karlshorst (130.2, -0.2, -196.5)). En red, 0x591700 los rechaza y el juego usa posiciones de respaldo (en Reichstag y Nordsig, fuera del mapa). exp41 los fuerza cuando llevan 5 s sin usarse; exp42 además descarta los ocupados por otro jugador (posición del personaje en +0x70).
+- Puntos de aparición: el single player usa los de menor prioridad del nivel (en Karlshorst (130.2, -0.2, -196.5)). En red, 0x591700 los rechaza y el juego usa posiciones de respaldo (en Reichstag y Nordsig, fuera del mapa). exp41 los fuerza cuando llevan 5 s sin usarse; exp44 además descarta los ocupados por otro jugador. Posición actual del personaje: actor+4 → tabla de base virtual, entrada +8 = desplazamiento; en esa base +0xc apunta al objeto con la posición en +8/+0xc/+0x10. (+0x70 es un punto fijo.)
 - Debajo del mapa: algunas misiones (Reichstag, abandonar la plaza) crean ahí a los NPC de refuerzo y los teletransportan a su sitio. Se nota solo cuando el destino está delante de la mira.
 
 ### Ideas para el futuro (no son errores)
