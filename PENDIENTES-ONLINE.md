@@ -36,7 +36,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 7. **Cámara de bala** desactivada.
 
 ### NPC / IA
-8. Los NPC **atacan de forma irregular** (exp41). Muchos fijan al jugador con la mirada o la puntería, lo siguen si se aleja, pero solo disparan a veces ("cuando quieren"). Otros no disparan nunca. Un NKVD atacó al jugador 2, recibió un disparo y dejó de atacar. En Karlshorst los rusos casi no atacan; en Missing Contact sí. En el Reichstag los centinelas oyen los pasos y los disparos, pero no ven a los jugadores, así que no disparan. *Dejarlo para el final: útil para probar.*
+8. Los NPC **atacan de forma irregular** (exp41). Muchos fijan al jugador con la mirada o la puntería, lo siguen si se aleja, pero solo disparan a veces ("cuando quieren"). Otros no disparan nunca. Un NKVD atacó al jugador 2, recibió un disparo y dejó de atacar. En Karlshorst los rusos casi no atacan; en Missing Contact sí. En el Reichstag los centinelas oyen los pasos y los disparos, pero no ven a los jugadores, así que no disparan. En exp46 (French Cathedral) se ven tres comportamientos con los jugadores: NPC que los ignoran del todo, NPC que los ven pero no disparan, y NPC que sí disparan. *Dejarlo para el final: útil para probar.*
 9. Los NPC no reaccionan a las granadas lanzadas hacia ellos (los rusos de Missing Contact sí reaccionan).
 10. **Faltan NPC** al principio de algunas misiones ("Meet the Courier").
 11. Algunos NPC llevan la **skin de jugador online**.
