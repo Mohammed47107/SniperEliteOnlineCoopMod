@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp49"
+#define COOP_VERSION "1.3-exp50"
 static int g_objFrames, g_objRetried;   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
 static int g_csLogs;
@@ -878,8 +878,20 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
      * anfitrion (0x804a14 = servidor activo; 0x804a20 = ya pedido). */
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && *(BYTE *)0x804a14 && !*(BYTE *)0x804a20
         && ((char (__cdecl *)(void))0x4a5a00)()) {
-        logf_("fin de mision: %s; el anfitrion pide el resumen", *(BYTE *)0x7ae2e1 ? "CUMPLIDA" : *(BYTE *)0x7ae2e0 ? "FALLIDA" : "otra causa");
-        ((void (__cdecl *)(void))0x6137d0)();
+        /* 0x6137d0 (la version de un jugador) solo llega al cliente del anfitrion: el jugador 2
+         * se queda en el mapa anterior. Se usa la de red (0x615390, como el cambio de mapa
+         * votado), que lo manda a todos con la mision de 0x757530: la misma si fallo
+         * (reiniciar), la siguiente de la campana (tabla de misiones, campo 9) si se cumplio. */
+        long cur = *(long *)0x757530, next = cur;
+        int ok = *(BYTE *)0x7ae2e1;
+        if (ok && cur >= 0 && cur < 64) {
+            long n = *(long *)(0x757538 + cur * 40 + 36);
+            if (n >= 0 && n < 64) next = n;
+        }
+        logf_("fin de mision: %s; mision %ld -> %ld (se manda a todos los jugadores)",
+              ok ? "CUMPLIDA" : *(BYTE *)0x7ae2e0 ? "FALLIDA" : "otra causa", cur, next);
+        if (next != cur) ((void (__cdecl *)(long))0x4a5db0)(next);
+        ((void (__cdecl *)(void))0x615390)();
         *(BYTE *)0x804a20 = 1;
     }
     g_curLocal = (self && !IsBadReadPtr((BYTE *)self + 0x70, 4)) ? *(int *)((BYTE *)self + 0x70) : -1;
