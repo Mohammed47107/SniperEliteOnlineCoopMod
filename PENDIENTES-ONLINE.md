@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp44** (2026-11-28).
+Última prueba: **v1.3-exp44** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp45**.
 
 ## Funciona
 
@@ -49,7 +49,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 14. **Objetivos**: el texto se queda fijo en "Compass pointer: Objective 1" y la lista de objetivos sale vacía. Los textos de aviso de objetivos solo le salen al host; deben salirle también al jugador 2.
 15. **Música de combate** (al romperse el sigilo y llegar la oleada de enemigos) no suena; solo suena el ambiente.
 27. **Cada baja suena como "objetivo completado"**, y ese sonido corta del todo la música de ambiente. Rompe la inmersión.
-16. **French Cathedral** pasa a deathmatch y nadie aparece.
+16. **French Cathedral** (level03d): ya no pasa a deathmatch (exp44). El jugador 2 aparecía en la posición genérica, entre los enemigos, porque los puntos de inicio están a 0,7–1,3 m y el radio de "ocupado" era 1,5 m. exp45 lo baja a 0,5 m. Falta probar.
 
 ### Flujo de partida
 17. "Continuar a la siguiente misión" no hace nada al completarla (confirmado en Nordsig HW Plant).
