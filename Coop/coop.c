@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp61"
+#define COOP_VERSION "1.3-exp62"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
@@ -1422,6 +1422,28 @@ static void *g_collSeen[256];
 static int __cdecl hkColl(void *body)
 {
     int r = oColl(body);
+    /* muros del coop: planos invisibles enormes y finos (bandera 0x2000, que choca con jugadores y
+     * NPC) que parten el mapa para que nadie se aleje de sus companeros (en Karlshorst: 259 m x
+     * 21 m x 0,2 m en z = -111,8). En coop en red se apagan con la bandera 0x20, la misma con la
+     * que el motor desactiva objetos (los candidatos con 0x20/0x80 se saltan). */
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        int i, n = *(int *)0x819490;
+        if (n > 128) n = 128;
+        for (i = 0; i < n; i++) {
+            BYTE *o = *(BYTE **)(0x819060 + i * 4);
+            float *b, dx, dz, dy, lng, thin;
+            if (!o || IsBadWritePtr(o + 0x38, 0x20)) continue;
+            if (!(*(DWORD *)(o + 0x54) & 0x2000) || (*(DWORD *)(o + 0x54) & 0xa0)) continue;
+            b = (float *)(o + 0x38);
+            dx = b[1] - b[0]; dy = b[3] - b[2]; dz = b[5] - b[4];
+            lng = dx > dz ? dx : dz; thin = dx < dz ? dx : dz;
+            if (lng >= 60.0f && thin <= 1.0f && dy >= 3.0f) {
+                *(DWORD *)(o + 0x54) |= 0x20;
+                logf_("muro del coop apagado: objeto %p (id %08lx) caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f)", o, *(DWORD *)(o + 4),
+                      b[0], b[1], b[2], b[3], b[4], b[5]);
+            }
+        }
+    }
     if (g_collOn) {
         float *q = (float *)0x819040;
         int hit = 0, pk;
