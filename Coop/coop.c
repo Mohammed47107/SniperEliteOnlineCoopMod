@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp77"
+#define COOP_VERSION "1.3-exp78"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1522,9 +1522,12 @@ static PFN_COLL oColl;
 static volatile LONG g_collOn;
 static float g_collZ;
 static void *g_collSeen[256];
+static volatile LONG g_phMovesC;
 static int __cdecl hkColl(void *body)
 {
-    int r = oColl(body);
+    int r;
+    if (body && body == (void *)g_wpCarN) g_phMovesC++;
+    r = oColl(body);
     if (g_collOn) {
         float *q = (float *)0x819040;
         int hit = 0, pk;
@@ -1624,8 +1627,9 @@ static PFN_DIRUPD oCorpseUpd;
 typedef void (__cdecl *PFN_PHSTEP)(void);
 typedef void (__cdecl *PFN_PHINT)(BYTE *, float);
 typedef void (__cdecl *PFN_PHMOVE)(BYTE *);
-static PFN_PHSTEP oPhStep; static PFN_PHINT oPhInt; static PFN_PHMOVE oPhMove;
-static volatile LONG g_phSteps, g_phInts, g_phMoves;
+static PFN_PHSTEP oPhStep; static PFN_PHINT oPhInt;
+static volatile LONG g_phSteps, g_phInts, g_phMoves, g_phRest, g_phOther;
+static float g_phSmp[16];   /* muestra de una llamada que no movio ni dejo en reposo */
 static DWORD g_phStepOr, g_phStepAnd = 0xffffffff, g_phIntOr, g_phIntAnd = 0xffffffff;
 static void __cdecl hkPhStep(void)
 {
@@ -1635,13 +1639,28 @@ static void __cdecl hkPhStep(void)
 }
 static void __cdecl hkPhInt(BYTE *n, float dt)
 {
-    if (n && n == g_wpCarN) { DWORD f = *(DWORD *)(n + 0x54); g_phInts++; g_phIntOr |= f; g_phIntAnd &= f; }
+    LONG m0 = g_phMovesC;
+    float v0[6];
+    int car = n && n == g_wpCarN;
+    if (car) { DWORD f = *(DWORD *)(n + 0x54); g_phInts++; g_phIntOr |= f; g_phIntAnd &= f; memcpy(v0, n + 0x58, sizeof v0); }
     oPhInt(n, dt);
-}
-static void __cdecl hkPhMove(BYTE *n)
-{
-    if (n && n == g_wpCarN) g_phMoves++;
-    oPhMove(n);
+    if (car) {
+        if (g_phMovesC != m0) g_phMoves++;
+        else if (*(float *)(n + 0x58) == 0.f && *(float *)(n + 0x60) == 0.f) {
+            g_phRest++;
+            if (!g_phOther) {   /* muestra: velocidad antes (6), normal +0x70 (3), +0x50, banderas, dt */
+                memcpy(g_phSmp, v0, sizeof v0); memcpy(g_phSmp + 6, n + 0x70, 12);
+                *(DWORD *)(g_phSmp + 9) = *(DWORD *)(n + 0x50); *(DWORD *)(g_phSmp + 10) = *(DWORD *)(n + 0x54); g_phSmp[11] = dt;
+            }
+        } else {
+            if (!g_phOther) {
+                memcpy(g_phSmp, v0, sizeof v0); memcpy(g_phSmp + 6, n + 0x70, 12);
+                *(DWORD *)(g_phSmp + 9) = *(DWORD *)(n + 0x50); *(DWORD *)(g_phSmp + 10) = *(DWORD *)(n + 0x54); g_phSmp[11] = dt;
+                memcpy(g_phSmp + 12, n + 0x58, 12);
+            }
+            g_phOther++;
+        }
+    }
 }
 static int g_dirLogs;
 static void __fastcall hkCorpseUpd(void *d, void *unused)
@@ -1706,7 +1725,7 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             DWORD now = GetTickCount();
             if (now - last >= 500 && lines < 3000) {
                 last = now; lines++;
-                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx | nodo-vel portador (%.2f, %.2f, %.2f) | fisica: pasos %ld (banderas or %05lx and %05lx) integrar %ld (or %05lx and %05lx) mover %ld",
+                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx | nodo-vel portador (%.2f, %.2f, %.2f) | fisica: pasos %ld (banderas or %05lx and %05lx) integrar %ld (or %05lx and %05lx) mover %ld reposo %ld otro %ld [muestra v(%.2f %.2f %.2f | %.2f %.2f %.2f) n(%.2f %.2f %.2f) +50 %08lx band %05lx dt %.4f -> v(%.2f %.2f %.2f)]",
                       st, *(float *)(b + 0x20), car,
                       cn ? *(float *)(cn + 8) : 0.f, cn ? *(float *)(cn + 0xc) : 0.f, cn ? *(float *)(cn + 0x10) : 0.f,
                       car ? *(float *)(car + 0x194) : 0.f, car ? *(float *)(car + 0x198) : 0.f, car ? *(float *)(car + 0x19c) : 0.f,
@@ -1715,8 +1734,10 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
                       body ? *(long *)(body + 0x128) : 0, body ? *(long *)(body + 0x124) : 0, bn ? *(long *)(bn + 0x54) : 0,
                       body ? *(long *)(body + 0x188) : 0,
                       cn ? *(float *)(cn + 0x58) : 0.f, cn ? *(float *)(cn + 0x5c) : 0.f, cn ? *(float *)(cn + 0x60) : 0.f,
-                      g_phSteps, g_phStepOr, g_phStepAnd, g_phInts, g_phIntOr, g_phIntAnd, g_phMoves);
-                g_phSteps = g_phInts = g_phMoves = 0; g_phStepOr = g_phIntOr = 0; g_phStepAnd = g_phIntAnd = 0xffffffff;
+                      g_phSteps, g_phStepOr, g_phStepAnd, g_phInts, g_phIntOr, g_phIntAnd, g_phMoves, g_phRest, g_phOther,
+                      g_phSmp[0], g_phSmp[1], g_phSmp[2], g_phSmp[3], g_phSmp[4], g_phSmp[5], g_phSmp[6], g_phSmp[7], g_phSmp[8],
+                      *(DWORD *)(g_phSmp + 9), *(DWORD *)(g_phSmp + 10), g_phSmp[11], g_phSmp[12], g_phSmp[13], g_phSmp[14]);
+                g_phSteps = g_phInts = g_phMoves = g_phRest = g_phOther = 0; memset(g_phSmp, 0, sizeof g_phSmp); g_phStepOr = g_phIntOr = 0; g_phStepAnd = g_phIntAnd = 0xffffffff;
             }
         }
     }
@@ -1993,10 +2014,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 if (g_log) {
                     static const BYTE eSt[] = {0xa1, 0x98, 0x94, 0x81, 0x00};
                     static const BYTE eIn[] = {0xa0, 0x3c, 0x95, 0x81, 0x00};
-                    static const BYTE eMv[] = {0x83, 0xec, 0x10, 0x55, 0x56};
                     oPhStep = (PFN_PHSTEP)detour(0x634af0, (void *)hkPhStep, 5, eSt);
                     oPhInt = (PFN_PHINT)detour(0x634660, (void *)hkPhInt, 5, eIn);
-                    oPhMove = (PFN_PHMOVE)detour(0x633c50, (void *)hkPhMove, 5, eMv);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
