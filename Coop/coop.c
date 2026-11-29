@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp68"
+#define COOP_VERSION "1.3-exp69"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1561,6 +1561,24 @@ static int __fastcall hkBodyType(void *h, void *unused)
     }
     return r;
 }
+/* 0x5f9b80 = actualizar el director de cadaveres (cargar un cuerpo): estado en +0x14 (1-3 levantar,
+ * 4 decidir, 5/6 cargando, 7/8 soltar, 9...), animacion pedida en +0x18, "paso terminado" en
+ * +0xc, temporizador en +0x20, portador en +0x4 y cuerpo en +0x10. Diagnostico: cada cambio. */
+typedef void (__fastcall *PFN_DIRUPD)(void *, void *);
+static PFN_DIRUPD oCorpseUpd;
+static int g_dirLogs;
+static void __fastcall hkCorpseUpd(void *d, void *unused)
+{
+    BYTE *b = (BYTE *)d;
+    long st0 = 0, an0 = 0; BYTE f0 = 0;
+    if (b && !IsBadReadPtr(b, 0x24)) { st0 = *(long *)(b + 0x14); an0 = *(long *)(b + 0x18); f0 = b[0xc]; }
+    oCorpseUpd(d, unused);
+    if (g_log && g_dirLogs < 300 && b && !IsBadReadPtr(b, 0x24) && (*(long *)(b + 0x14) != st0 || *(long *)(b + 0x18) != an0)) {
+        g_dirLogs++;
+        logf_("director de cadaver %p: estado %ld -> %ld, animacion %lx -> %lx (paso %d, tiempo %.2f, portador %lx, cuerpo %lx)",
+              d, st0, *(long *)(b + 0x14), an0, *(long *)(b + 0x18), f0, *(float *)(b + 0x20), *(long *)(b + 4), *(long *)(b + 0x10));
+    }
+}
 typedef void *(__fastcall *PFN_FINDBODY)(void *, void *, float *);
 static PFN_FINDBODY oFindBody;
 static void *__fastcall hkFindBody(void *mgr, void *unused, float *dist)
@@ -1849,6 +1867,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         static const BYTE eFb[] = {0x83, 0xec, 0x24, 0x57, 0x8b, 0xf9};
                         oBodyType = (PFN_BODYTYPE)detour(0x553570, (void *)hkBodyType, 5, eBt);
                         oFindBody = (PFN_FINDBODY)detour(0x5e69e0, (void *)hkFindBody, 6, eFb);
+                        {
+                            static const BYTE eCu[] = {0xd9, 0x05, 0x4c, 0x83, 0x76, 0x00};
+                            oCorpseUpd = (PFN_DIRUPD)detour(0x5f9b80, (void *)hkCorpseUpd, 6, eCu);
+                        }
                     }
                 }
                 {
