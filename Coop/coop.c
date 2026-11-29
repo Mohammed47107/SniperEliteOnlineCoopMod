@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp92"
+#define COOP_VERSION "1.3-exp93"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -686,6 +686,35 @@ static void __cdecl hkFireEv(DWORD ev, DWORD dst)
         }
     }
     oFireEv(ev, dst);
+}
+/* exp93: 0x57bc70 (thiscall, entidad + 0x28): si la vida (base + desplazamiento + 8) llega a 0 y el
+ * temporizador (-8) es 0 y hay destino al morir (-0xc, 0x3e7 = ninguno), manda el mensaje 5 a ese
+ * destino (0x455ea0); asi la tripulacion muerta del tanque cumple el objetivo 7 de Supply Raid en la
+ * campana. Antes: si 0x768be4 esta puesto y vtabla[0] da 0, no hace nada. Se anota cada entidad muerta. */
+typedef void (__fastcall *PFN_DEADUPD)(BYTE *, void *);
+static PFN_DEADUPD oDeadUpd;
+static void __fastcall hkDeadUpd(BYTE *e, void *unused)
+{
+    float hp = 1.f, t0 = 0.f;
+    DWORD tgt = 0;
+    int ok = g_log && e && !IsBadReadPtr(e - 0x28, 0x30) && !IsBadReadPtr(*(BYTE **)(e - 0x24), 12);
+    if (ok) {
+        BYTE *vb = *(BYTE **)(e - 0x24);
+        if (!IsBadReadPtr(e + *(int *)(vb + 8) + 8, 4)) hp = *(float *)(e + *(int *)(vb + 8) + 8); else ok = 0;
+        tgt = *(DWORD *)(e - 0xc); t0 = *(float *)(e - 8);
+    }
+    oDeadUpd(e, unused);
+    if (ok && hp == 0.f) {
+        static BYTE *seen[256]; static int n;
+        int q;
+        for (q = 0; q < n && seen[q] != e; q++) ;
+        if (q == n && n < 256) {
+            seen[n++] = e;
+            logf_("muerto [%lu ms, modo %lu]: entidad %p (vtabla %08lx) destino al morir %08lx, temporizador %.2f -> %.2f, 0x768be4=%d%s",
+                  GetTickCount(), *(DWORD *)ADDR_MODE_CURRENT, e - 0x28, *(DWORD *)(e - 0x28), tgt, t0, *(float *)(e - 8),
+                  *(BYTE *)0x768be4, (t0 == 0.f && *(float *)(e - 8) != 0.f) ? " -> MENSAJE ENVIADO" : "");
+        }
+    }
 }
 static void netdiag_dump(void)
 {
@@ -2278,6 +2307,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         {
                             static const BYTE eF[] = {0x8b, 0x4c, 0x24, 0x04, 0x81, 0xf9, 0xff, 0xff, 0x00, 0x00};
                             oFireEv = (PFN_FIREEV)detour(0x459850, (void *)hkFireEv, 10, eF);
+                        }
+                        {
+                            static const BYTE eD[] = {0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x7e, 0xd8};
+                            oDeadUpd = (PFN_DEADUPD)detour(0x57bc70, (void *)hkDeadUpd, 7, eD);
                         }
                     }
                 }
