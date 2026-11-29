@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp78"
+#define COOP_VERSION "1.3-exp79"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1525,9 +1525,41 @@ static void *g_collSeen[256];
 static volatile LONG g_phMovesC;
 static int __cdecl hkColl(void *body)
 {
-    int r;
-    if (body && body == (void *)g_wpCarN) g_phMovesC++;
+    int r, car = body && body == (void *)g_wpCarN;
+    float p0[3], d0[3];
+    if (car) { g_phMovesC++; memcpy(p0, (BYTE *)body + 8, 12); memcpy(d0, (BYTE *)body + 0x7c, 12); }
     r = oColl(body);
+    if (car && g_log) {
+        /* exp79: el portador pide moverse (desplazamiento +0x7c) pero la posicion no cambia: anotar
+         * contra que choca (candidatos dinamicos 0x819060 y piezas estaticas 0x819268) */
+        BYTE *b = (BYTE *)body;
+        float dd = d0[0] * d0[0] + d0[2] * d0[2];
+        static DWORD last; static int lines;
+        if (dd > 1e-6f && !memcmp(p0, b + 8, 12) && GetTickCount() - last >= 500 && lines < 60) {
+            int i, n = *(int *)0x819490, ns = *(int *)0x819494;
+            last = GetTickCount(); lines++;
+            logf_("bloqueado: portador nodo %p en (%.2f, %.2f, %.2f) desplazamiento (%.4f, %.4f, %.4f) banderas %08lx -> %08lx, %d dinamicos, %d estaticos, devuelve %d",
+                  b, p0[0], p0[1], p0[2], d0[0], d0[1], d0[2], *(DWORD *)(b + 0x54), *(DWORD *)(b + 0x54), n, ns, r);
+            if (n > 16) n = 16;
+            for (i = 0; i < n; i++) {
+                BYTE *o = *(BYTE **)(0x819060 + i * 4);
+                int c, own = -1;
+                if (!o || IsBadReadPtr(o, 0x60)) { logf_("  dinamico %d: %p (no legible)", i, o); continue; }
+                for (c = 0; c < 8; c++) if (g_carryColl[c] == o) own = c;
+                logf_("  dinamico %d: %p vtabla %08lx tipo %08lx banderas %08lx en (%.2f, %.2f, %.2f)%s%s", i, o, *(DWORD *)o, *(DWORD *)(o + 4),
+                      *(DWORD *)(o + 0x54), *(float *)(o + 8), *(float *)(o + 0xc), *(float *)(o + 0x10),
+                      o == b ? " = el portador" : "", own >= 0 ? " = NODO DEL CUERPO CARGADO" : "");
+            }
+            if (ns > 8) ns = 8;
+            for (i = 0; i < ns; i++) {
+                BYTE *o = *(BYTE **)(0x819268 + i * 4);
+                if (!o || IsBadReadPtr(o, 0x50)) continue;
+                logf_("  estatico %d: %p vtabla %08lx caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f)", i, o, *(DWORD *)o,
+                      ((float *)(o + 0x38))[0], ((float *)(o + 0x38))[1], ((float *)(o + 0x38))[2], ((float *)(o + 0x38))[3],
+                      ((float *)(o + 0x38))[4], ((float *)(o + 0x38))[5]);
+            }
+        }
+    }
     if (g_collOn) {
         float *q = (float *)0x819040;
         int hit = 0, pk;
