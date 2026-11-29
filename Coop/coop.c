@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp63"
+#define COOP_VERSION "1.3-exp64"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1419,11 +1419,13 @@ static void wp_dump(void)
 static int is_coop_wall(BYTE *o)
 {
     float *b, dx, dy, dz, lng, thin;
-    if (!o || IsBadReadPtr(o, 0x58) || !(*(DWORD *)(o + 0x54) & 0x2000)) return 0;
+    /* firma comun (Karlshorst: 259 m; Supply Raid: 37 m y 21,5 m): banderas exactas 0x6300 y
+     * 0,2 m de grosor; los bordes normales del mapa no son objetos de esta lista */
+    if (!o || IsBadReadPtr(o, 0x58) || (*(DWORD *)(o + 0x54) & 0xffff) != 0x6300) return 0;
     b = (float *)(o + 0x38);
     dx = b[1] - b[0]; dy = b[3] - b[2]; dz = b[5] - b[4];
     lng = dx > dz ? dx : dz; thin = dx < dz ? dx : dz;
-    return lng >= 60.0f && thin <= 1.0f && dy >= 3.0f;
+    return lng >= 10.0f && thin <= 0.3f && dy >= 2.0f;
 }
 typedef void *(__fastcall *PFN_PHYSGET)(void *, void *, int);
 static int __cdecl wall_cb(int idx)
