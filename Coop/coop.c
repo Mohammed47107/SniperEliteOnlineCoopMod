@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp88"
+#define COOP_VERSION "1.3-exp89"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -619,6 +619,32 @@ static char __cdecl hkIsNet(void)
     if (g_netDiag) netdiag_add(ra, r);
     return r;
 }
+/* exp89: mientras F5 esta activo tambien se cuentan los mensajes entre entidades que se envian
+ * (0x453ef0(msg, a, b); msg+0 clase de destino, +4 destino (GUID), +0x10 tipo, +0x18 datos) */
+typedef struct { DWORD ra, type, kind, dst, d0, d1; LONG n; } MSGSITE;
+static MSGSITE g_msgSite[256];
+static volatile LONG g_msgOver;
+typedef void (__cdecl *PFN_MSGSEND)(BYTE *, int, int);
+static PFN_MSGSEND oMsgSend;
+static void __cdecl hkMsgSend(BYTE *m, int a, int b)
+{
+    if (g_netDiag && m && !IsBadReadPtr(m, 0x1c)) {
+        DWORD ra = (DWORD)__builtin_return_address(0), type = *(WORD *)(m + 0x10), kind = *(DWORD *)m, dst = *(DWORD *)(m + 4);
+        BYTE *dp = *(BYTE **)(m + 0x18);
+        int i;
+        for (i = 0; i < 256; i++) {
+            MSGSITE *e = &g_msgSite[i];
+            if (e->n && e->ra == ra && e->type == type && e->dst == dst) { e->n++; break; }
+            if (!e->n) {
+                e->ra = ra; e->type = type; e->kind = kind; e->dst = dst; e->n = 1;
+                e->d0 = dp && !IsBadReadPtr(dp, 8) ? *(DWORD *)dp : 0; e->d1 = dp && !IsBadReadPtr(dp, 8) ? *(DWORD *)(dp + 4) : 0;
+                break;
+            }
+        }
+        if (i == 256) g_msgOver++;
+    }
+    oMsgSend(m, a, b);
+}
 static void netdiag_dump(void)
 {
     int i, j, done[256] = {0};
@@ -631,6 +657,11 @@ static void netdiag_dump(void)
         logf_("  %08lx (llamada en %08lx): %ld veces, %ld \"si\"", g_netSite[b].ra, g_netSite[b].ra - 5, g_netSite[b].n, g_netSite[b].yes);
     }
     memset(g_netSite, 0, sizeof g_netSite); g_netOver = 0;
+    logf_("F5: mensajes entre entidades enviados (desbordados %ld):", g_msgOver);
+    for (i = 0; i < 256 && g_msgSite[i].n; i++)
+        logf_("  tipo %04lx a %08lx (clase %lu) desde %08lx: %ld veces, datos %08lx %08lx", g_msgSite[i].type, g_msgSite[i].dst,
+              g_msgSite[i].kind, g_msgSite[i].ra, g_msgSite[i].n, g_msgSite[i].d0, g_msgSite[i].d1);
+    memset(g_msgSite, 0, sizeof g_msgSite); g_msgOver = 0;
 }
 
 /* Rutina de reaparicion multijugador (0x56f270): busca punto (0x61d570, llamada en 0x56f2dd) y
@@ -2049,7 +2080,7 @@ static DWORD WINAPI key_thread(LPVOID p)
             int d5 = GetAsyncKeyState(VK_F5) & 0x8000;
             if (g_log && d5 && !was5 && pid == GetCurrentProcessId()) {
                 MessageBeep(g_netDiag ? MB_ICONHAND : MB_OK);
-                if (!g_netDiag) { memset(g_netSite, 0, sizeof g_netSite); g_netOver = 0; g_netDiag = 1; logf_("=== F5: registro de comprobaciones de red ACTIVADO ==="); }
+                if (!g_netDiag) { memset(g_netSite, 0, sizeof g_netSite); g_netOver = 0; memset(g_msgSite, 0, sizeof g_msgSite); g_msgOver = 0; g_netDiag = 1; logf_("=== F5: registro de comprobaciones de red ACTIVADO ==="); }
                 else { g_netDiag = 0; logf_("=== F5: registro de comprobaciones de red DESACTIVADO ==="); netdiag_dump(); }
             }
             was5 = d5;
@@ -2199,6 +2230,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eN[] = {0xa0, 0x67, 0x3f, 0x7e, 0x00};
                     oIsNet = (PFN_ISNETG)detour(0x60d650, (void *)hkIsNet, 5, eN);
+                    if (g_log) {
+                        static const BYTE eM[] = {0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8};
+                        oMsgSend = (PFN_MSGSEND)detour(0x453ef0, (void *)hkMsgSend, 6, eM);
+                    }
                 }
                 {   /* logica de campana en coop en red: estos sitios responden "no es en red" */
                     static const DWORD sites[] = {
