@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp91"
+#define COOP_VERSION "1.3-exp92"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -663,6 +663,29 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
         if (i == 512) g_msgOver++;
     }
     oMsgSend(m, a, b);
+}
+/* exp92: 0x459850(evento, destino) dispara un evento del nivel (mensajes en cascada por 0x4592d0).
+ * Se anota cada combinacion (evento, destino, quien llama) las primeras 3 veces, con la pila. */
+typedef void (__cdecl *PFN_FIREEV)(DWORD, DWORD);
+static PFN_FIREEV oFireEv;
+static void __cdecl hkFireEv(DWORD ev, DWORD dst)
+{
+    if (g_log) {
+        static struct { DWORD ev, dst, ra; int n; } seen[2048];
+        static int nseen;
+        DWORD *sp = (DWORD *)__builtin_frame_address(0), r[8] = {0}, i, k = 0;
+        DWORD ra = (DWORD)__builtin_return_address(0);
+        int q;
+        for (q = 0; q < nseen; q++) if (seen[q].ev == ev && seen[q].dst == dst && seen[q].ra == ra) break;
+        if (q == nseen && nseen < 2048) { seen[q].ev = ev; seen[q].dst = dst; seen[q].ra = ra; seen[q].n = 0; nseen++; }
+        if (q < nseen && seen[q].n < 3) {
+            seen[q].n++;
+            for (i = 1; i < 96 && k < 8 && !IsBadReadPtr(sp + i, 4); i++) if (sp[i] > 0x401000 && sp[i] < 0x6b0000) r[k++] = sp[i];
+            logf_("evento [%lu ms, modo %lu]: %04lx -> %08lx | pila %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", GetTickCount(),
+                  *(DWORD *)ADDR_MODE_CURRENT, ev, dst, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+        }
+    }
+    oFireEv(ev, dst);
 }
 static void netdiag_dump(void)
 {
@@ -2252,6 +2275,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     if (g_log) {
                         static const BYTE eM[] = {0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8};
                         oMsgSend = (PFN_MSGSEND)detour(0x453ef0, (void *)hkMsgSend, 6, eM);
+                        {
+                            static const BYTE eF[] = {0x8b, 0x4c, 0x24, 0x04, 0x81, 0xf9, 0xff, 0xff, 0x00, 0x00};
+                            oFireEv = (PFN_FIREEV)detour(0x459850, (void *)hkFireEv, 10, eF);
+                        }
                     }
                 }
                 {   /* logica de campana en coop en red: estos sitios responden "no es en red" */
