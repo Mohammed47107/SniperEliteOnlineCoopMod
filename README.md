@@ -14,14 +14,14 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Los jugadores aparecen y reaparecen en los puntos de inicio de la misión, como en la campaña.
 - Equipo inicial de la campaña según la misión (G43 → SVT → Nagant), con munición, pistola, granadas, botiquines y binoculares.
 - Reanimar al compañero.
-- NPC, cinemáticas y bombas de tiempo de la misión. Nordsig HW Plant se puede completar entera.
+- NPC, cinemáticas y bombas de tiempo de la misión. Se pueden completar enteras Karlshorst, Supply Raid y Nordsig HW Plant.
 - Contador de puntos coop.
 - Fin de misión: si se falla, se reinicia la misión para todos; si se cumple, todos pasan a la siguiente misión de la campaña (todavía sin pantalla de resumen).
 - Sin muros invisibles del coop: cada jugador puede recorrer el mapa por su cuenta.
 - Las zonas que en la campaña exigen a "todos los jugadores" se activan con uno.
 - Los objetos del mapa (munición, botiquines...) reaparecen al rato de recogerlos, como en el multijugador.
 - Más de 2 jugadores (probado con 3 y 4).
-- Cargar cadáveres al hombro y soltarlos. Cargar a un herido vivo (el compañero de Karlshorst, el piloto de Disable Katyusha) todavía deja al jugador congelado: en investigación (error 12 de [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md)).
+- Cargar cadáveres y heridos vivos al hombro y soltarlos (todavía con animaciones raras; el compañero de Karlshorst solo se suelta en la cinemática).
 
 Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
@@ -56,7 +56,7 @@ Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 Teclas de prueba:
 - **F11**: suicidio del jugador de esa ventana, por si se queda trabado. No lo hagan los dos a la vez: si mueren los dos, la misión termina.
 - **F10** (solo con `Log=1` en `[Coop]`): vuelca el estado del jugador en `SniperElite.Coop.log`, para diagnosticar.
-- **F7** / **F8** (solo con `Log=1`, en el anfitrión): herramientas de diagnóstico de colisiones y de posición (ver PENDIENTES-ONLINE.md).
+- **F5** / **F7** / **F8** (solo con `Log=1`, en el anfitrión): herramientas de diagnóstico (comprobaciones de red y mensajes entre entidades, colisiones, posición; ver PENDIENTES-ONLINE.md).
 
 Para reportar un error, activa `Log=1` y adjunta `scripts\SniperElite.Coop.log` (y `SniperElite.Coop.2.log`, `.3.log`... si hay varias copias del juego en el mismo PC).
 
