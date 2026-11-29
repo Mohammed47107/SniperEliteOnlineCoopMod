@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp75"
+#define COOP_VERSION "1.3-exp76"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1358,8 +1358,10 @@ static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *ep)
 /* F8 (con Log=1): punto de parada por hardware sobre la coordenada Z de cada jugador (anfitrion).
  * Cada escritura se cuenta por "firma" (instruccion + direcciones de retorno de la pila); al
  * desactivar se vuelcan en el registro. Sirve para ver que codigo frena al jugador en el muro. */
-typedef struct { DWORD sig[7]; int n; float last; } WPSIG;
+typedef struct { DWORD sig[7]; int n; float last; int slot; } WPSIG;
 static WPSIG g_wp[96];
+static const char *g_wpName[4];
+static BYTE *volatile g_wpCarN, *volatile g_wpBodyN;   /* nodos del portador y del cuerpo durante una carga */
 static volatile LONG g_wpOn, g_wpOver;
 static LONG CALLBACK wp_handler(EXCEPTION_POINTERS *ep)
 {
@@ -1367,13 +1369,15 @@ static LONG CALLBACK wp_handler(EXCEPTION_POINTERS *ep)
     DWORD sig[7] = {0}, *sp, i, k = 1;
     int j;
     if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(c->Dr6 & 0xf) || !g_wpOn) return EXCEPTION_CONTINUE_SEARCH;
+    int hit = 0;
     sig[0] = c->Eip;
+    for (hit = 0; hit < 4 && !(c->Dr6 & (1u << hit)); hit++) ;
     sp = (DWORD *)c->Esp;
     for (i = 0; i < 96 && k < 7 && !IsBadReadPtr(sp + i, 4); i++)
         if (sp[i] > 0x401000 && sp[i] < 0x6b0000) sig[k++] = sp[i];
     for (j = 0; j < 96; j++) {
-        if (!g_wp[j].n) { memcpy(g_wp[j].sig, sig, sizeof sig); g_wp[j].n = 1; break; }
-        if (!memcmp(g_wp[j].sig, sig, sizeof sig)) { g_wp[j].n++; break; }
+        if (!g_wp[j].n) { memcpy(g_wp[j].sig, sig, sizeof sig); g_wp[j].n = 1; g_wp[j].slot = hit; break; }
+        if (g_wp[j].slot == hit && !memcmp(g_wp[j].sig, sig, sizeof sig)) { g_wp[j].n++; break; }
     }
     if (j == 96) g_wpOver++;
     else {
@@ -1399,6 +1403,22 @@ static void wp_set(int on)
     c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
     GetThreadContext(th, &c);
     c.Dr7 = 0; c.Dr0 = c.Dr1 = c.Dr2 = c.Dr3 = 0;
+    g_wpName[0] = g_wpName[1] = g_wpName[2] = g_wpName[3] = "?";
+    if (on && g_wpCarN && !IsBadReadPtr(g_wpCarN, 0x70)) {
+        /* durante una carga: velocidad de movimiento del nodo del portador (+0x58 X, +0x60 Z),
+         * su posicion Z (+0x10) y la velocidad X del nodo del cuerpo. El paso de fisica 0x634660
+         * da por "en reposo" al nodo si +0x58/+0x60 estan a cero y no lo mueve. */
+        DWORD a4[4]; static const char *nm[4] = {"portador vel X (+58)", "portador vel Z (+60)", "portador Z (+10)", "cuerpo vel X (+58)"};
+        a4[0] = (DWORD)(g_wpCarN + 0x58); a4[1] = (DWORD)(g_wpCarN + 0x60); a4[2] = (DWORD)(g_wpCarN + 0x10);
+        a4[3] = (g_wpBodyN && !IsBadReadPtr(g_wpBodyN, 0x70)) ? (DWORD)(g_wpBodyN + 0x58) : 0;
+        c.Dr0 = a4[0]; c.Dr1 = a4[1]; c.Dr2 = a4[2]; c.Dr3 = a4[3];
+        for (n = 0; n < 4; n++) if (a4[n]) {
+            c.Dr7 |= (1u << (n * 2)) | (1u << (16 + n * 4)) | (3u << (18 + n * 4));
+            g_wpName[n] = nm[n];
+            logf_("F8: vigilando %s (%08lx, ahora %.3f)", nm[n], a4[n], *(float *)a4[n]);
+        }
+        on = 0;
+    }
     if (on) {
         for (k = 0; k < 8 && n < 4; k++) {
             BYTE *a = (BYTE *)g_pActors[k], *vb, *node;
@@ -1412,6 +1432,7 @@ static void wp_set(int on)
             if (n == 0) c.Dr0 = addr; else if (n == 1) c.Dr1 = addr; else if (n == 2) c.Dr2 = addr; else c.Dr3 = addr;
             c.Dr7 |= (1u << (n * 2)) | (1u << (16 + n * 4)) | (3u << (18 + n * 4));   /* local, escritura, 4 bytes */
             logf_("F8: vigilando la Z del jugador %p (%08lx, ahora %.1f)", a, addr, *(float *)addr);
+            g_wpName[n] = "Z de jugador";
             n++;
         }
     }
@@ -1428,8 +1449,9 @@ static void wp_dump(void)
         for (j = 0; j < 96; j++) if (g_wp[j].n && !done[j] && (best < 0 || g_wp[j].n > g_wp[best].n)) best = j;
         if (best < 0) break;
         done[best] = 1;
-        logf_("  %6d x  %08lx | %08lx %08lx %08lx %08lx %08lx %08lx  (ultima Z %.2f)", g_wp[best].n, g_wp[best].sig[0],
-              g_wp[best].sig[1], g_wp[best].sig[2], g_wp[best].sig[3], g_wp[best].sig[4], g_wp[best].sig[5], g_wp[best].sig[6], g_wp[best].last);
+        logf_("  %6d x  %08lx | %08lx %08lx %08lx %08lx %08lx %08lx  (%s, ultimo valor %.3f)", g_wp[best].n, g_wp[best].sig[0],
+              g_wp[best].sig[1], g_wp[best].sig[2], g_wp[best].sig[3], g_wp[best].sig[4], g_wp[best].sig[5], g_wp[best].sig[6],
+              g_wp[best].slot < 4 && g_wpName[g_wp[best].slot] ? g_wpName[g_wp[best].slot] : "?", g_wp[best].last);
     }
     memset(g_wp, 0, sizeof g_wp); g_wpOver = 0;
 }
@@ -1632,7 +1654,9 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             logf_("director de cadaver %p: cuerpo soltado", d);
             g_carryDir[slot] = NULL; g_carryColl[slot] = NULL; g_carryBody[slot] = NULL;
             for (k = 0; k < 8; k++) g_carrySeen[k] = NULL;
+            g_wpCarN = g_wpBodyN = NULL;
         }
+        if (st >= 1 && st <= 8) { g_wpCarN = cn; g_wpBodyN = bn; }
         if (g_log && st == 6 && *(float *)(b + 0x20) >= 1.0f) {
             /* volcado unico por carga, 1 s despues de tener el cuerpo en el hombro, para comparar
              * herido vivo (portador congelado) con cadaver (camina) y con un jugador */
@@ -1656,14 +1680,15 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             DWORD now = GetTickCount();
             if (now - last >= 500 && lines < 3000) {
                 last = now; lines++;
-                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx",
+                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx | nodo-vel portador (%.2f, %.2f, %.2f)",
                       st, *(float *)(b + 0x20), car,
                       cn ? *(float *)(cn + 8) : 0.f, cn ? *(float *)(cn + 0xc) : 0.f, cn ? *(float *)(cn + 0x10) : 0.f,
                       car ? *(float *)(car + 0x194) : 0.f, car ? *(float *)(car + 0x198) : 0.f, car ? *(float *)(car + 0x19c) : 0.f,
                       car ? *(long *)(car + 0x128) : 0, car ? *(long *)(car + 0x124) : 0, cn ? *(long *)(cn + 0x54) : 0,
                       body, bn ? *(float *)(bn + 8) : 0.f, bn ? *(float *)(bn + 0xc) : 0.f, bn ? *(float *)(bn + 0x10) : 0.f,
                       body ? *(long *)(body + 0x128) : 0, body ? *(long *)(body + 0x124) : 0, bn ? *(long *)(bn + 0x54) : 0,
-                      body ? *(long *)(body + 0x188) : 0);
+                      body ? *(long *)(body + 0x188) : 0,
+                      cn ? *(float *)(cn + 0x58) : 0.f, cn ? *(float *)(cn + 0x5c) : 0.f, cn ? *(float *)(cn + 0x60) : 0.f);
             }
         }
     }
