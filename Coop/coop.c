@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp64"
+#define COOP_VERSION "1.3-exp65"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -50,6 +50,7 @@ static int  g_scopeAtlas = 128;
 static int  g_axis[4] = {25, 24, 4, 3};
 static int  g_online = 0;
 static int  g_onlineMission = -1;
+static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
 static int  g_onlineRules = 4;
 static int  g_onlineCampaignLogic = 0;    /* [Online] LogicaCampana */            /* [Online] Reglas: 4 = coop en red, 8 = reglas de Deathmatch */         /* [Online] Mision: indice de mision de campana (-1 = no tocar) */                 /* [Online] Activado: Deathmatch en red -> coop en red (modo 4) */
 static char g_onlineLevel[32] = "level01a";   /* camara Y, camara X, mover Y, mover X (indices del motor) */
@@ -171,6 +172,7 @@ static void write_default_ini(void)
         "; Deathmatch (LAN o Internet) y el otro se une: se juega la mision Nivel en coop.\n"
         "Activado=0\n"
         "Nivel=level01a      ; mision a jugar (level01a, level01b, level02a, ...)\n"
+        "ReaparicionObjetos=1 ; 1 = los objetos del mapa (municion, botiquines...) reaparecen al rato de recogerlos, como en el multijugador\n"
         "\n[Miras]\n"
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
@@ -207,6 +209,7 @@ static void load_config(void)
     g_onlineMission = GetPrivateProfileIntA("Online", "Mision", -1, g_ini);
     g_onlineRules = GetPrivateProfileIntA("Online", "Reglas", 4, g_ini);
     g_onlineCampaignLogic = GetPrivateProfileIntA("Online", "LogicaCampana", 0, g_ini);
+    g_itemRespawn = GetPrivateProfileIntA("Online", "ReaparicionObjetos", 1, g_ini);
     for (i = 0; g_p2Actions[i].key; i++) {
         ini_str("Jugador2", g_p2Actions[i].key, g_p2Actions[i].def, v, sizeof v);
         g_p2Buttons[i] = parse_button(v);
@@ -1686,12 +1689,19 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         0x4a6fe8,                       /* reloj de la mision */
                         0x5e4a3d,                       /* gestor de acciones (cargar cuerpos, etc.) */
                         0x5940a3,                       /* disparadores aleatorios de la mision */
-                        0x57d0a3, 0x57d7d8, 0x57dda2,   /* objetos recogibles (sin reaparicion de DM) */
                         0x51207a,                       /* inventario */
                         0x56d4c8,                       /* equipo inicial: el de campana segun la mision, no el de DM */
                     };
                     int k;
                     for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
+                    /* objetos recogibles: en red, los del nivel no se destruyen al recogerlos sino que
+                     * reaparecen al rato (0x57d7d8 al recoger, 0x57d0a3 cuenta atras, 0x57dda2 tiempo al
+                     * crearlos). ReaparicionObjetos=0 los deja como en la campana. */
+                    if (!g_itemRespawn) {
+                        static const DWORD items[] = {0x57d0a3, 0x57d7d8, 0x57dda2};
+                        for (k = 0; k < 3; k++) patch_call(items[k], (void *)spawn_isnet);
+                    }
+                    logf_("online: reaparicion de objetos del mapa %s", g_itemRespawn ? "ACTIVADA" : "desactivada");
                 }
                 patch_call_to(0x56f2dd, 0x61d570, (void *)resp_find);
                 patch_call_to(0x591787, 0x60d4e0, (void *)spawn_modemask);

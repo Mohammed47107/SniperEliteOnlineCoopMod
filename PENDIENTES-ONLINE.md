@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp64** (2026-11-28).
+Última prueba: **v1.3-exp64** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp65**.
 
 ## Funciona
 
@@ -88,5 +88,5 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - Debajo del mapa: algunas misiones (Reichstag, abandonar la plaza) crean ahí a los NPC de refuerzo y los teletransportan a su sitio. Se nota solo cuando el destino está delante de la mira.
 
 ### Ideas para el futuro (no son errores)
-- Que los objetos del mapa reaparezcan con el tiempo.
+- ~~Que los objetos del mapa reaparezcan con el tiempo.~~ exp65: vuelve la reaparición del multijugador (desde exp31 se desactivaba respondiendo "no es en red" en 0x57d0a3/0x57d7d8/0x57dda2). Se puede apagar con `ReaparicionObjetos=0` en `[Online]`. Falta probar.
 - Conservar los objetos recogidos al morir.
