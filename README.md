@@ -21,6 +21,7 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Las zonas que en la campaña exigen a "todos los jugadores" se activan con uno.
 - Los objetos del mapa (munición, botiquines...) reaparecen al rato de recogerlos, como en el multijugador.
 - Más de 2 jugadores (probado con 3 y 4).
+- Cargar cadáveres al hombro y soltarlos. Cargar a un herido vivo (el compañero de Karlshorst, el piloto de Disable Katyusha) todavía deja al jugador congelado: en investigación (error 12 de [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md)).
 
 Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
