@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp84"
+#define COOP_VERSION "1.3-exp85"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2185,6 +2185,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         0x51207a,                       /* inventario */
                         0x56d4c8,                       /* equipo inicial: el de campana segun la mision, no el de DM */
                         0x5f8b65,                       /* director de cadaveres: en red ningun cuerpo esta "libre" para cargarlo (jugadores y NPC) */
+                        /* TNT (objeto 0xf): en red es una "mina de proximidad" que solo se lanza (F5, exp84) */
+                        0x511263,                       /* modo de uso por tipo de objeto: en red lanzar, en campana plantar */
+                        0x511bcf, 0x511c4f,             /* nombre y descripcion de la TNT (en red, los de la mina) */
+                        0x5175e0,                       /* valor por tipo de objeto (10 en red, 14,14 en campana) */
+                        0x503516,                       /* icono de la TNT en el HUD */
                     };
                     int k;
                     for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
