@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp80"
+#define COOP_VERSION "1.3-exp81"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1481,12 +1481,51 @@ static BYTE *g_carryColl[8], *g_carrySeen[8], *g_carryBody[8];
  * quita el 0x20 que le pone el mod), y el portador queda "dentro" de el sin poder moverse. Se le
  * vuelve a poner justo antes del paso de fisica y antes de mover al portador. */
 static volatile LONG g_bodyLost;
+/* exp81: al soltar a un herido vivo queda en la posicion del portador; se le sigue quitando la
+ * colision mientras algun jugador este a menos de 1 m (o hasta que muera), como maximo 30 s */
+static BYTE *g_relColl[8];
+static DWORD g_relTime[8];
+static int player_near(BYTE *bn, float r)
+{
+    int k;
+    for (k = 0; k < 8; k++) {
+        BYTE *a = (BYTE *)g_pActors[k], *vb, *n;
+        float dx, dz;
+        if (!a || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8 || IsBadReadPtr(*(BYTE **)(a + 4), 12)) continue;
+        vb = *(BYTE **)(a + 4);
+        if (IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
+        n = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc);
+        if (!n || IsBadReadPtr(n + 8, 12)) continue;
+        dx = *(float *)(n + 8) - *(float *)(bn + 8); dz = *(float *)(n + 0x10) - *(float *)(bn + 0x10);
+        if (dx * dx + dz * dz < r * r) return 1;
+    }
+    return 0;
+}
+static void carry_release(BYTE *bn)
+{
+    int c, f = -1;
+    if (!bn) return;
+    for (c = 0; c < 8; c++) if (g_relColl[c] == bn || (!g_relColl[c] && f < 0)) { f = c; if (g_relColl[c] == bn) break; }
+    if (f >= 0) { g_relColl[f] = bn; g_relTime[f] = GetTickCount(); }
+}
 static void carry_nocoll(void)
 {
     int c;
     for (c = 0; c < 8; c++) {
         BYTE *bn = g_carryColl[c];
         if (bn && !IsBadWritePtr(bn + 0x54, 4) && !(*(DWORD *)(bn + 0x54) & 0x20)) { *(DWORD *)(bn + 0x54) |= 0x20; g_bodyLost++; }
+    }
+    for (c = 0; c < 8; c++) {
+        BYTE *bn = g_relColl[c];
+        int k, carried = 0;
+        if (!bn) continue;
+        for (k = 0; k < 8; k++) if (g_carryColl[k] == bn) carried = 1;
+        if (carried) { g_relColl[c] = NULL; continue; }
+        if (IsBadWritePtr(bn, 0x58) || (*(DWORD *)(bn + 0x54) & 0x80) || GetTickCount() - g_relTime[c] > 30000 || !player_near(bn, 1.0f)) {
+            if (g_log) logf_("cuerpo soltado %p: vuelve a tener colision", bn);
+            g_relColl[c] = NULL; continue;
+        }
+        *(DWORD *)(bn + 0x54) |= 0x20;
     }
 }
 typedef void *(__fastcall *PFN_PHYSGET)(void *, void *, int);
@@ -1744,6 +1783,7 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             if (slot >= 0 && !IsBadWritePtr(bn + 0x54, 4)) *(DWORD *)(bn + 0x54) |= 0x20;
         } else if (slot >= 0) {
             logf_("director de cadaver %p: cuerpo soltado", d);
+            carry_release(g_carryColl[slot]);
             g_carryDir[slot] = NULL; g_carryColl[slot] = NULL; g_carryBody[slot] = NULL;
             for (k = 0; k < 8; k++) g_carrySeen[k] = NULL;
             g_wpCarN = g_wpBodyN = NULL;
