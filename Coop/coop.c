@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp87"
+#define COOP_VERSION "1.3-exp88"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1878,7 +1878,13 @@ static PFN_TRKNODE oTrkNode1, oTrkNode2;
 static void trk_log(int which, DWORD idx, DWORD *sp)
 {
     static int n;
+    static DWORD lastCnt = 0xffffffff;
     DWORD i, k = 0, r[6] = {0};
+    if (g_log && *(DWORD *)0x7e2590 != lastCnt) {
+        lastCnt = *(DWORD *)0x7e2590;
+        logf_("recorridos de vehiculo: hay %lu nodos (modo %lu, mision %s)", lastCnt, *(DWORD *)ADDR_MODE_CURRENT,
+              *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET ? "coop en red" : "otra");
+    }
     if (!g_log || n >= 40 || (idx & 0xffff) < *(DWORD *)0x7e2590) return;
     n++;
     for (i = 0; i < 64 && k < 6 && !IsBadReadPtr(sp + i, 4); i++) if (sp[i] > 0x401000 && sp[i] < 0x6b0000) r[k++] = sp[i];
