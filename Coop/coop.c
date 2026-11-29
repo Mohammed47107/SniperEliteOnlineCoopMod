@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp90"
+#define COOP_VERSION "1.3-exp91"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -628,7 +628,7 @@ typedef void (__cdecl *PFN_MSGSEND)(BYTE *, int, int);
 static PFN_MSGSEND oMsgSend;
 static void __cdecl hkMsgSend(BYTE *m, int a, int b)
 {
-    if (g_netDiag && m && !IsBadReadPtr(m, 0x1c)) {
+    if (g_log && m && !IsBadReadPtr(m, 0x1c)) {
         DWORD ra = (DWORD)__builtin_return_address(0), type = *(WORD *)(m + 0x10), kind = *(DWORD *)m, dst = *(DWORD *)(m + 4);
         BYTE *dp = *(BYTE **)(m + 0x18);
         int i;
@@ -637,6 +637,20 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
             oMsgSend(m, a, b);
             return;
         }
+        /* exp91: linea de tiempo de la mision: cada combinacion (tipo, origen, destino, sitio) de los
+         * mensajes de disparadores y metas (tipos < 0x100 y 0x8001-0x8004) se anota las primeras 3 veces */
+        if (g_log && (type < 0x100 || (type >= 0x8001 && type <= 0x8004))) {
+            static struct { DWORD ra, type, src, dst; int n; } seen[4096];
+            static int nseen, full;
+            int q;
+            for (q = 0; q < nseen; q++) if (seen[q].ra == ra && seen[q].type == type && seen[q].src == kind && seen[q].dst == dst) break;
+            if (q == nseen && nseen < 4096) { seen[q].ra = ra; seen[q].type = type; seen[q].src = kind; seen[q].dst = dst; seen[q].n = 0; nseen++; }
+            if (q < nseen && seen[q].n < 3) {
+                seen[q].n++;
+                logf_("cadena [%lu ms, modo %lu]: tipo %04lx %08lx -> %08lx desde %08lx (%d)", GetTickCount(), *(DWORD *)ADDR_MODE_CURRENT, type, kind, dst, ra, seen[q].n);
+            } else if (q == nseen && !full) { full = 1; logf_("cadena: tabla llena"); }
+        }
+        if (!g_netDiag) { oMsgSend(m, a, b); return; }
         for (i = 0; i < 512; i++) {
             MSGSITE *e = &g_msgSite[i];
             if (e->n && e->ra == ra && e->type == type && e->dst == dst) { e->n++; break; }
