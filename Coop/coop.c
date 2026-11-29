@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp72"
+#define COOP_VERSION "1.3-exp73"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1603,10 +1603,10 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
     if (b && !IsBadReadPtr(b, 0x24)) { st0 = *(long *)(b + 0x14); an0 = *(long *)(b + 0x18); f0 = b[0xc]; }
     /* levantar a un herido vivo: el aviso de "paso terminado" (0x5f9120) lo manda la animacion del
      * portador, que en red no se reproduce; el director espera 3 s, se salta el paso 5 (subirlo al
-     * hombro) y el jugador queda congelado. En coop en red se da el aviso a los 0,6 s, como el
-     * que llega en un jugador (1,4 s). */
+     * hombro) y el jugador queda congelado. En coop en red se da el aviso a los 2 s como respaldo (el
+     * en un jugador llega a los 0,66 s; antes de 3 s para no saltarse el paso 5). */
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && b && !IsBadWritePtr(b, 0x24)
-        && st0 >= 1 && st0 <= 3 && !f0 && *(float *)(b + 0x20) >= 0.6f) {
+        && st0 >= 1 && st0 <= 3 && !f0 && *(float *)(b + 0x20) >= 2.0f) {
         b[0xc] = 1; b[0x1e] = 0;
         if (g_log && g_dirLogs < 300) { g_dirLogs++; logf_("director de cadaver %p: aviso de paso %ld dado por el mod (%.2f s)", d, st0, *(float *)(b + 0x20)); }
     }
@@ -1621,10 +1621,15 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             if (slot < 0) for (k = 0; k < 8; k++) if (!g_carryDir[k]) { slot = k; break; }
             if (slot >= 0 && g_carryColl[slot] != bn) {
                 g_carryDir[slot] = d; g_carryColl[slot] = bn;
-                logf_("director de cadaver %p: se ignora la colision del cuerpo %p (objeto %p, banderas %08lx)", d, body, bn, *(DWORD *)(bn + 0x54));
+                logf_("director de cadaver %p: cuerpo %p sin colision (objeto %p, banderas %08lx -> %08lx)", d, body, bn,
+                      *(DWORD *)(bn + 0x54), *(DWORD *)(bn + 0x54) | 0x20);
             }
+            /* en un jugador el herido ya tiene el bit 0x20 (sin colision); en red no, y el portador
+             * queda dentro de un objeto solido sin poder moverse. Se deja puesto al soltarlo, como
+             * en un jugador. */
+            if (slot >= 0 && !IsBadWritePtr(bn + 0x54, 4)) *(DWORD *)(bn + 0x54) |= 0x20;
         } else if (slot >= 0) {
-            logf_("director de cadaver %p: cuerpo soltado, vuelve su colision", d);
+            logf_("director de cadaver %p: cuerpo soltado", d);
             g_carryDir[slot] = NULL; g_carryColl[slot] = NULL;
             for (k = 0; k < 8; k++) g_carrySeen[k] = NULL;
         }
