@@ -20,6 +20,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - Los jugadores se mueven bien después de Ready.
 - **Sin muros invisibles del coop** (exp64): cada jugador recorre el mapa por su cuenta (Karlshorst, Supply Raid, Reichstag, Meet the Courier, Infiltrarse en la plaza). Los bordes normales del mapa siguen bloqueando.
 - **Zonas de "todos los jugadores"**: basta con uno (por ejemplo, el punto de fin de Supply Raid se completó con el jugador 2 en el inicio).
+- **Reaparición de objetos del mapa** (exp66): munición, botiquines, etc. vuelven a los 12–27 s; configurable con `ReaparicionObjetos` y `TiempoReaparicion`.
 - **Más de 2 jugadores**: con exp51 jugaron 3 y 4 a la vez (varias copias del juego), cada uno en un punto de inicio.
 - **Misión fallida** (exp50): se reinicia la misma misión para los dos jugadores, como en la campaña.
 - Al reaparecer, un punto con el compañero encima se salta y se usa el siguiente (exp46: radio de 0,5 m en el mismo piso; probado en Karlshorst, level02d y French Cathedral).
@@ -88,5 +89,5 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - Debajo del mapa: algunas misiones (Reichstag, abandonar la plaza) crean ahí a los NPC de refuerzo y los teletransportan a su sitio. Se nota solo cuando el destino está delante de la mira.
 
 ### Ideas para el futuro (no son errores)
-- ~~Que los objetos del mapa reaparezcan con el tiempo.~~ exp65: vuelve la reaparición del multijugador (desde exp31 se desactivaba respondiendo "no es en red" en 0x57d0a3/0x57d7d8/0x57dda2). Se puede apagar con `ReaparicionObjetos=0` en `[Online]`. Probado: funciona, y los enemigos sueltan su arma sin duplicarse. exp66: `TiempoReaparicion` (por defecto 50 = la mitad del tiempo del multijugador, 0x512460 llamado desde 0x57cf23); el registro anota el tiempo original de cada tipo. Falta probar.
+- ~~Que los objetos del mapa reaparezcan con el tiempo.~~ exp65: vuelve la reaparición del multijugador (desde exp31 se desactivaba respondiendo "no es en red" en 0x57d0a3/0x57d7d8/0x57dda2). Se puede apagar con `ReaparicionObjetos=0` en `[Online]`. Probado: funciona, y los enemigos sueltan su arma sin duplicarse. exp66: `TiempoReaparicion` (por defecto 50 = la mitad del tiempo del multijugador, 0x512460 llamado desde 0x57cf23); el registro anota el tiempo original de cada tipo. Probado: 12, 18 o 27 s según el objeto (originales 24/36/54 s), iguales con 1 o 2 jugadores.
 - Conservar los objetos recogidos al morir.
