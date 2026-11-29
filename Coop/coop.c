@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp65"
+#define COOP_VERSION "1.3-exp66"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -51,6 +51,7 @@ static int  g_axis[4] = {25, 24, 4, 3};
 static int  g_online = 0;
 static int  g_onlineMission = -1;
 static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
+static int  g_itemRespawnPct = 50;   /* [Online] TiempoReaparicion (% del tiempo del multijugador) */
 static int  g_onlineRules = 4;
 static int  g_onlineCampaignLogic = 0;    /* [Online] LogicaCampana */            /* [Online] Reglas: 4 = coop en red, 8 = reglas de Deathmatch */         /* [Online] Mision: indice de mision de campana (-1 = no tocar) */                 /* [Online] Activado: Deathmatch en red -> coop en red (modo 4) */
 static char g_onlineLevel[32] = "level01a";   /* camara Y, camara X, mover Y, mover X (indices del motor) */
@@ -173,6 +174,7 @@ static void write_default_ini(void)
         "Activado=0\n"
         "Nivel=level01a      ; mision a jugar (level01a, level01b, level02a, ...)\n"
         "ReaparicionObjetos=1 ; 1 = los objetos del mapa (municion, botiquines...) reaparecen al rato de recogerlos, como en el multijugador\n"
+        "TiempoReaparicion=50 ; tiempo hasta que reaparecen, en % del tiempo del multijugador (100 = el original)\n"
         "\n[Miras]\n"
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
@@ -210,6 +212,8 @@ static void load_config(void)
     g_onlineRules = GetPrivateProfileIntA("Online", "Reglas", 4, g_ini);
     g_onlineCampaignLogic = GetPrivateProfileIntA("Online", "LogicaCampana", 0, g_ini);
     g_itemRespawn = GetPrivateProfileIntA("Online", "ReaparicionObjetos", 1, g_ini);
+    g_itemRespawnPct = GetPrivateProfileIntA("Online", "TiempoReaparicion", 50, g_ini);
+    if (g_itemRespawnPct < 1 || g_itemRespawnPct > 1000) g_itemRespawnPct = 50;
     for (i = 0; g_p2Actions[i].key; i++) {
         ini_str("Jugador2", g_p2Actions[i].key, g_p2Actions[i].def, v, sizeof v);
         g_p2Buttons[i] = parse_button(v);
@@ -524,6 +528,22 @@ static void __fastcall hkAState(void *self, void *unused, int st)
  * multijugador, que las misiones de campana no tienen (el jugador acaba fuera del mapa).
  * En coop en red esa llamada (0x61d57f) responde "no es en red" y se usa el inicio de la mision. */
 typedef char (__cdecl *PFN_ISNET)(void);
+/* 0x512460 = tiempo de reaparicion de un objeto (tipo, numero de jugadores), lo usa solo la
+ * cuenta atras de los objetos recogibles (0x57cf23). En coop en red se escala con TiempoReaparicion. */
+static float __cdecl item_resp_time(int type, int players)
+{
+    float t = ((float (__cdecl *)(int, int))0x512460)(type, players);
+    static int logged[64];
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        float nt = t * (float)g_itemRespawnPct / 100.0f;
+        if (type >= 0 && type < 64 && !logged[type]) {
+            logged[type] = 1;
+            logf_("objeto tipo %d: reaparece a los %.0f s (original %.0f s, %d jugadores)", type, nt, t, players);
+        }
+        return nt;
+    }
+    return t;
+}
 static char __cdecl spawn_isnet(void)
 {
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) return 0;
@@ -1701,7 +1721,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         static const DWORD items[] = {0x57d0a3, 0x57d7d8, 0x57dda2};
                         for (k = 0; k < 3; k++) patch_call(items[k], (void *)spawn_isnet);
                     }
-                    logf_("online: reaparicion de objetos del mapa %s", g_itemRespawn ? "ACTIVADA" : "desactivada");
+                    if (g_itemRespawn) patch_call_to(0x57cf23, 0x512460, (void *)item_resp_time);
+                    logf_("online: reaparicion de objetos del mapa %s (%d%% del tiempo)", g_itemRespawn ? "ACTIVADA" : "desactivada", g_itemRespawnPct);
                 }
                 patch_call_to(0x56f2dd, 0x61d570, (void *)resp_find);
                 patch_call_to(0x591787, 0x60d4e0, (void *)spawn_modemask);

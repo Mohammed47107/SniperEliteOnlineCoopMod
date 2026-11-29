@@ -44,6 +44,7 @@ Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
    Activado=1
    Nivel=level01a      ; la misma misión en los dos
    ReaparicionObjetos=1 ; los objetos del mapa reaparecen al rato (0 = como en la campaña)
+   TiempoReaparicion=50 ; cuánto tardan, en % del tiempo del multijugador (100 = original)
    ```
    Los códigos van de `level01a` (Karlshorst, la primera misión) a `level08d`. Con `Log=1`, el registro lista todas las misiones en el orden de la campaña.
 2. El anfitrión crea una partida **Deathmatch** (LAN, o Internet a través de la VPN). El plugin la convierte en "Coop Networked Game" con la misión elegida.
