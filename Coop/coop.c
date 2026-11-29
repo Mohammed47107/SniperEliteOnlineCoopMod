@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp66"
+#define COOP_VERSION "1.3-exp67"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1540,6 +1540,39 @@ static int __cdecl hkColl(void *body)
     return r;
 }
 
+/* F6 (con Log=1): diagnostico de "cargar cuerpo". 0x5e69e0 busca el cuerpo cargable mas cercano
+ * (salud <= 0, no marcado, tipo de 0x553570: 0xf cadaver / 0x1c companero herido, velocidad
+ * <= 0,05, a menos de 2 m, sitio en el inventario). Se anota cada candidato que llega a 0x553570
+ * y el resultado de la busqueda. */
+static volatile LONG g_carryDiag;
+static int g_carryLogs;
+typedef int (__fastcall *PFN_BODYTYPE)(void *, void *);
+static PFN_BODYTYPE oBodyType;
+static int __fastcall hkBodyType(void *h, void *unused)
+{
+    int r = oBodyType(h, unused);
+    if (g_carryDiag && g_carryLogs < 300 && __builtin_return_address(0) == (void *)0x5e6a92 && h && !IsBadReadPtr(h, 0x40)) {
+        BYTE *b = (BYTE *)h;
+        float *v = (float *)(b + 0x34);
+        WORD cls = 0;
+        if (!IsBadReadPtr(*(BYTE **)(b + 4), 8)) cls = *(WORD *)(*(int *)(*(BYTE **)(b + 4) + 4) + b + 0xc);
+        g_carryLogs++;
+        logf_("F6: cuerpo %p clase %04x cargado %d -> tipo %d, velocidad %.3f", h, cls, b[0x26], r, sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+    }
+    return r;
+}
+typedef void *(__fastcall *PFN_FINDBODY)(void *, void *, float *);
+static PFN_FINDBODY oFindBody;
+static void *__fastcall hkFindBody(void *mgr, void *unused, float *dist)
+{
+    void *r = oFindBody(mgr, unused, dist);
+    if (g_carryDiag && g_carryLogs < 300) {
+        static void *last = (void *)1;
+        if (r != last) { g_carryLogs++; logf_("F6: busqueda de cuerpo -> %p", r); last = r; }
+    }
+    return r;
+}
+
 static DWORD WINAPI key_thread(LPVOID p)
 {
     int was = 0;
@@ -1567,6 +1600,16 @@ static DWORD WINAPI key_thread(LPVOID p)
                       f[0], f[1], f[2], f[3], f[4], f[5], f[6], *(float *)0x7ae2e8, r, st);
                 memcpy(lastF, f, 7); lastR = r; lastS = st; init = 1;
             }
+        }
+        {
+            static int was6;
+            int d6 = GetAsyncKeyState(VK_F6) & 0x8000;
+            if (g_log && d6 && !was6 && pid == GetCurrentProcessId()) {
+                MessageBeep(g_carryDiag ? MB_ICONHAND : MB_OK);
+                g_carryDiag = !g_carryDiag; g_carryLogs = 0;
+                logf_("=== F6: diagnostico de cargar cuerpo %s ===", g_carryDiag ? "ACTIVADO" : "desactivado");
+            }
+            was6 = d6;
         }
         {
             static int was7;
@@ -1799,6 +1842,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     {
                         static const BYTE eSp[] = {0x83, 0xec, 0x0c, 0x53, 0x55, 0x56};
                         oPSpeech = (PFN_PSPEECH)detour(0x5b7640, (void *)hkPSpeech, 6, eSp);
+                    }
+                    {
+                        static const BYTE eBt[] = {0x8a, 0x41, 0x26, 0x84, 0xc0};
+                        static const BYTE eFb[] = {0x83, 0xec, 0x24, 0x57, 0x8b, 0xf9};
+                        oBodyType = (PFN_BODYTYPE)detour(0x553570, (void *)hkBodyType, 5, eBt);
+                        oFindBody = (PFN_FINDBODY)detour(0x5e69e0, (void *)hkFindBody, 6, eFb);
                     }
                 }
                 {
