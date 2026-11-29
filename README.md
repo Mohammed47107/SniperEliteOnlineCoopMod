@@ -19,6 +19,7 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Fin de misión: si se falla, se reinicia la misión para todos; si se cumple, todos pasan a la siguiente misión de la campaña (todavía sin pantalla de resumen).
 - Sin muros invisibles del coop: cada jugador puede recorrer el mapa por su cuenta.
 - Las zonas que en la campaña exigen a "todos los jugadores" se activan con uno.
+- Los objetos del mapa (munición, botiquines...) reaparecen al rato de recogerlos, como en el multijugador.
 - Más de 2 jugadores (probado con 3 y 4).
 
 Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
