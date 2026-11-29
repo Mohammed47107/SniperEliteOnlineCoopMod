@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp83"
+#define COOP_VERSION "1.3-exp84"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -585,6 +585,23 @@ static char __cdecl hkOver(void)
  * codigo de red de verdad (sesion, mensajes, servidor/cliente, jugadores). */
 typedef char (__cdecl *PFN_ISNETG)(void);
 static PFN_ISNETG oIsNet;
+/* F5 (con Log=1): mientras esta activo se cuentan los sitios que preguntan "es partida en red?"
+ * (direccion de retorno) y lo que se les responde; al desactivarlo se vuelcan. Sirve para encontrar
+ * la comprobacion que cambia el comportamiento de algo (p. ej. la TNT que en red es una mina). */
+typedef struct { DWORD ra; LONG n, yes; } NETSITE;
+static NETSITE g_netSite[256];
+static volatile LONG g_netDiag, g_netOver;
+static void netdiag_add(DWORD ra, char r)
+{
+    int i;
+    for (i = 0; i < 256; i++) {
+        if (g_netSite[i].ra == ra) break;
+        if (!g_netSite[i].ra) { g_netSite[i].ra = ra; break; }
+    }
+    if (i == 256) { g_netOver++; return; }
+    g_netSite[i].n++;
+    if (r) g_netSite[i].yes++;
+}
 static char __cdecl hkIsNet(void)
 {
     DWORD ra = (DWORD)__builtin_return_address(0);
@@ -599,7 +616,21 @@ static char __cdecl hkIsNet(void)
                    ra == 0x4a6fed;
         if (camp) r = 0;
     }
+    if (g_netDiag) netdiag_add(ra, r);
     return r;
+}
+static void netdiag_dump(void)
+{
+    int i, j, done[256] = {0};
+    logf_("F5: sitios que preguntaron \"es partida en red?\" (desbordados %ld):", g_netOver);
+    for (j = 0; j < 256; j++) {
+        int b = -1;
+        for (i = 0; i < 256; i++) if (g_netSite[i].ra && !done[i] && (b < 0 || g_netSite[i].n > g_netSite[b].n)) b = i;
+        if (b < 0) break;
+        done[b] = 1;
+        logf_("  %08lx (llamada en %08lx): %ld veces, %ld \"si\"", g_netSite[b].ra, g_netSite[b].ra - 5, g_netSite[b].n, g_netSite[b].yes);
+    }
+    memset(g_netSite, 0, sizeof g_netSite); g_netOver = 0;
 }
 
 /* Rutina de reaparicion multijugador (0x56f270): busca punto (0x61d570, llamada en 0x56f2dd) y
@@ -1989,6 +2020,16 @@ static DWORD WINAPI key_thread(LPVOID p)
                       f[0], f[1], f[2], f[3], f[4], f[5], f[6], *(float *)0x7ae2e8, r, st);
                 memcpy(lastF, f, 7); lastR = r; lastS = st; init = 1;
             }
+        }
+        {
+            static int was5;
+            int d5 = GetAsyncKeyState(VK_F5) & 0x8000;
+            if (g_log && d5 && !was5 && pid == GetCurrentProcessId()) {
+                MessageBeep(g_netDiag ? MB_ICONHAND : MB_OK);
+                if (!g_netDiag) { memset(g_netSite, 0, sizeof g_netSite); g_netOver = 0; g_netDiag = 1; logf_("=== F5: registro de comprobaciones de red ACTIVADO ==="); }
+                else { g_netDiag = 0; logf_("=== F5: registro de comprobaciones de red DESACTIVADO ==="); netdiag_dump(); }
+            }
+            was5 = d5;
         }
         {
             static int was6;
