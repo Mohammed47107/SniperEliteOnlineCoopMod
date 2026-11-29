@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp70"
+#define COOP_VERSION "1.3-exp71"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -543,27 +543,6 @@ static float __cdecl item_resp_time(int type, int players)
         return nt;
     }
     return t;
-}
-/* 0x56ec90 = actualizar el personaje del jugador en el servidor (thiscall). Cargando a alguien
- * (+0xf0 = GUID del cuerpo, 0x3e7 = nadie), la velocidad maxima +0x258 la da la animacion de
- * caminar cargando (0,2 con un cadaver). Con un herido (companero de Karlshorst, piloto) esa
- * animacion no arranca en red y queda en 0: el jugador no puede moverse ni soltarlo. En coop en
- * red se le da 0,2. */
-typedef void (__fastcall *PFN_PUPD)(void *, void *);
-static PFN_PUPD oPlayerUpd;
-static void __fastcall hkPlayerUpd(void *self, void *unused)
-{
-    BYTE *a = (BYTE *)self;
-    oPlayerUpd(self, unused);
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && a && !IsBadWritePtr(a + 0x258, 4)
-        && *(DWORD *)a == 0x7197f8 && *(DWORD *)(a + 0xf0) != 0x3e7 && *(float *)(a + 0x258) < 0.2f) {
-        static DWORD lastBody;
-        if (lastBody != *(DWORD *)(a + 0xf0)) {
-            lastBody = *(DWORD *)(a + 0xf0);
-            logf_("cargando %lx sin velocidad (%.2f): se le da 0,2", lastBody, *(float *)(a + 0x258));
-        }
-        *(float *)(a + 0x258) = 0.2f;
-    }
 }
 static char __cdecl spawn_isnet(void)
 {
@@ -1593,6 +1572,15 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
     BYTE *b = (BYTE *)d;
     long st0 = 0, an0 = 0; BYTE f0 = 0;
     if (b && !IsBadReadPtr(b, 0x24)) { st0 = *(long *)(b + 0x14); an0 = *(long *)(b + 0x18); f0 = b[0xc]; }
+    /* levantar a un herido vivo: el aviso de "paso terminado" (0x5f9120) lo manda la animacion del
+     * portador, que en red no se reproduce; el director espera 3 s, se salta el paso 5 (subirlo al
+     * hombro) y el jugador queda congelado. En coop en red se da el aviso a los 0,6 s, como el
+     * que llega en un jugador (1,4 s). */
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && b && !IsBadWritePtr(b, 0x24)
+        && st0 >= 1 && st0 <= 3 && !f0 && *(float *)(b + 0x20) >= 0.6f) {
+        b[0xc] = 1; b[0x1e] = 0;
+        if (g_log && g_dirLogs < 300) { g_dirLogs++; logf_("director de cadaver %p: aviso de paso %ld dado por el mod (%.2f s)", d, st0, *(float *)(b + 0x20)); }
+    }
     oCorpseUpd(d, unused);
     if (g_log && g_dirLogs < 300 && b && !IsBadReadPtr(b, 0x24) && (*(long *)(b + 0x14) != st0 || *(long *)(b + 0x18) != an0)) {
         g_dirLogs++;
@@ -1831,8 +1819,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     for (k = 0; k < 4; k++) patch_push(pushes[k], 0x6308c0, (void *)wall_cb);
                 }
                 {
-                    static const BYTE eU[] = {0x83, 0xec, 0x10, 0x56, 0x8b, 0xf1};
-                    oPlayerUpd = (PFN_PUPD)detour(0x56ec90, (void *)hkPlayerUpd, 6, eU);
+                    static const BYTE eCu[] = {0xd9, 0x05, 0x4c, 0x83, 0x76, 0x00};
+                    oCorpseUpd = (PFN_DIRUPD)detour(0x5f9b80, (void *)hkCorpseUpd, 6, eCu);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
@@ -1892,10 +1880,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         static const BYTE eFb[] = {0x83, 0xec, 0x24, 0x57, 0x8b, 0xf9};
                         oBodyType = (PFN_BODYTYPE)detour(0x553570, (void *)hkBodyType, 5, eBt);
                         oFindBody = (PFN_FINDBODY)detour(0x5e69e0, (void *)hkFindBody, 6, eFb);
-                        {
-                            static const BYTE eCu[] = {0xd9, 0x05, 0x4c, 0x83, 0x76, 0x00};
-                            oCorpseUpd = (PFN_DIRUPD)detour(0x5f9b80, (void *)hkCorpseUpd, 6, eCu);
-                        }
+
                     }
                 }
                 {
