@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp69"
+#define COOP_VERSION "1.3-exp70"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -543,6 +543,27 @@ static float __cdecl item_resp_time(int type, int players)
         return nt;
     }
     return t;
+}
+/* 0x56ec90 = actualizar el personaje del jugador en el servidor (thiscall). Cargando a alguien
+ * (+0xf0 = GUID del cuerpo, 0x3e7 = nadie), la velocidad maxima +0x258 la da la animacion de
+ * caminar cargando (0,2 con un cadaver). Con un herido (companero de Karlshorst, piloto) esa
+ * animacion no arranca en red y queda en 0: el jugador no puede moverse ni soltarlo. En coop en
+ * red se le da 0,2. */
+typedef void (__fastcall *PFN_PUPD)(void *, void *);
+static PFN_PUPD oPlayerUpd;
+static void __fastcall hkPlayerUpd(void *self, void *unused)
+{
+    BYTE *a = (BYTE *)self;
+    oPlayerUpd(self, unused);
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && a && !IsBadWritePtr(a + 0x258, 4)
+        && *(DWORD *)a == 0x7197f8 && *(DWORD *)(a + 0xf0) != 0x3e7 && *(float *)(a + 0x258) < 0.2f) {
+        static DWORD lastBody;
+        if (lastBody != *(DWORD *)(a + 0xf0)) {
+            lastBody = *(DWORD *)(a + 0xf0);
+            logf_("cargando %lx sin velocidad (%.2f): se le da 0,2", lastBody, *(float *)(a + 0x258));
+        }
+        *(float *)(a + 0x258) = 0.2f;
+    }
 }
 static char __cdecl spawn_isnet(void)
 {
@@ -1808,6 +1829,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     static const DWORD pushes[] = {0x631a60, 0x63269c, 0x632a35, 0x633cff};
                     int k;
                     for (k = 0; k < 4; k++) patch_push(pushes[k], 0x6308c0, (void *)wall_cb);
+                }
+                {
+                    static const BYTE eU[] = {0x83, 0xec, 0x10, 0x56, 0x8b, 0xf1};
+                    oPlayerUpd = (PFN_PUPD)detour(0x56ec90, (void *)hkPlayerUpd, 6, eU);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
