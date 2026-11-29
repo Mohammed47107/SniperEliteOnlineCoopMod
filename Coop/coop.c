@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp85"
+#define COOP_VERSION "1.3-exp86"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2188,7 +2188,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         /* TNT (objeto 0xf): en red es una "mina de proximidad" que solo se lanza (F5, exp84) */
                         0x511263,                       /* modo de uso por tipo de objeto: en red lanzar, en campana plantar */
                         0x511bcf, 0x511c4f,             /* nombre y descripcion de la TNT (en red, los de la mina) */
-                        0x5175e0,                       /* valor por tipo de objeto (10 en red, 14,14 en campana) */
+                        /* 0x5175e0 (valor por tipo: 10 en red, 14,14 en campana) se deja como en red: con 14,14
+                         * la TNT lanzada sangraba y aguantaba 2 disparos (exp85) */
                         0x503516,                       /* icono de la TNT en el HUD */
                     };
                     int k;
