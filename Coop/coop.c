@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp67"
+#define COOP_VERSION "1.3-exp68"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1754,6 +1754,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         0x5940a3,                       /* disparadores aleatorios de la mision */
                         0x51207a,                       /* inventario */
                         0x56d4c8,                       /* equipo inicial: el de campana segun la mision, no el de DM */
+                        0x5f8b65,                       /* director de cadaveres: en red ningun cuerpo esta "libre" para cargarlo (jugadores y NPC) */
                     };
                     int k;
                     for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
