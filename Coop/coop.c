@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp71"
+#define COOP_VERSION "1.3-exp72"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1450,11 +1450,22 @@ static int is_coop_wall(BYTE *o)
     lng = dx > dz ? dx : dz; thin = dx < dz ? dx : dz;
     return lng >= 10.0f && thin <= 0.3f && dy >= 2.0f;
 }
+/* cuerpos que alguien esta cargando (coop en red): director y objeto de colision del cuerpo.
+ * El "nodo" de un personaje es su objeto de colision dinamico (posicion en +8, banderas en +0x54). */
+static void *g_carryDir[8];
+static BYTE *g_carryColl[8], *g_carrySeen[8];
 typedef void *(__fastcall *PFN_PHYSGET)(void *, void *, int);
 static int __cdecl wall_cb(int idx)
 {
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
         BYTE *o = (BYTE *)((PFN_PHYSGET)0x635ad0)((void *)0x75eae0, NULL, idx & 0xffff);
+        int c;
+        for (c = 0; c < 8; c++) if (o && g_carryColl[c] == o) {
+            int k;
+            for (k = 0; k < 8 && g_carrySeen[k] && g_carrySeen[k] != o; k++) ;
+            if (k < 8 && !g_carrySeen[k]) { g_carrySeen[k] = o; logf_("colision del cuerpo cargado ignorada: objeto %p (banderas %08lx)", o, *(DWORD *)(o + 0x54)); }
+            return *(int *)0x819490 < 0x80;
+        }
         if (is_coop_wall(o)) {
             int k;
             for (k = 0; k < 16 && g_wallSeen[k] && g_wallSeen[k] != o; k++) ;
@@ -1564,6 +1575,24 @@ static int __fastcall hkBodyType(void *h, void *unused)
 /* 0x5f9b80 = actualizar el director de cadaveres (cargar un cuerpo): estado en +0x14 (1-3 levantar,
  * 4 decidir, 5/6 cargando, 7/8 soltar, 9...), animacion pedida en +0x18, "paso terminado" en
  * +0xc, temporizador en +0x20, portador en +0x4 y cuerpo en +0x10. Diagnostico: cada cambio. */
+/* entidad por GUID (lista 0x75a378) y su objeto de colision ("nodo") */
+typedef BYTE *(__fastcall *PFN_ENTGUID)(void *, void *, long, int);
+static BYTE *ent_by_guid(long g)
+{
+    BYTE *a;
+    if (g == 0x3e7 || g == 0) return NULL;
+    a = ((PFN_ENTGUID)0x464d00)((void *)0x75a378, NULL, g, 1);
+    return (a && !IsBadReadPtr(a, 0x2e4)) ? a : NULL;
+}
+static BYTE *ent_node(BYTE *a)
+{
+    BYTE *vb, *n;
+    if (!a || IsBadReadPtr(*(BYTE **)(a + 4), 12)) return NULL;
+    vb = *(BYTE **)(a + 4);
+    if (IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4)) return NULL;
+    n = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc);
+    return (n && !IsBadReadPtr(n, 0x60)) ? n : NULL;
+}
 typedef void (__fastcall *PFN_DIRUPD)(void *, void *);
 static PFN_DIRUPD oCorpseUpd;
 static int g_dirLogs;
@@ -1582,6 +1611,39 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
         if (g_log && g_dirLogs < 300) { g_dirLogs++; logf_("director de cadaver %p: aviso de paso %ld dado por el mod (%.2f s)", d, st0, *(float *)(b + 0x20)); }
     }
     oCorpseUpd(d, unused);
+    if (b && !IsBadReadPtr(b, 0x24)) {
+        long st = *(long *)(b + 0x14);
+        BYTE *body = ent_by_guid(*(long *)(b + 4)), *car = ent_by_guid(*(long *)(b + 0x10));
+        BYTE *bn = ent_node(body), *cn = ent_node(car);
+        int k, slot = -1;
+        for (k = 0; k < 8; k++) if (g_carryDir[k] == d) slot = k;
+        if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && st >= 1 && st <= 8 && bn) {
+            if (slot < 0) for (k = 0; k < 8; k++) if (!g_carryDir[k]) { slot = k; break; }
+            if (slot >= 0 && g_carryColl[slot] != bn) {
+                g_carryDir[slot] = d; g_carryColl[slot] = bn;
+                logf_("director de cadaver %p: se ignora la colision del cuerpo %p (objeto %p, banderas %08lx)", d, body, bn, *(DWORD *)(bn + 0x54));
+            }
+        } else if (slot >= 0) {
+            logf_("director de cadaver %p: cuerpo soltado, vuelve su colision", d);
+            g_carryDir[slot] = NULL; g_carryColl[slot] = NULL;
+            for (k = 0; k < 8; k++) g_carrySeen[k] = NULL;
+        }
+        if (g_log && st != 0 && g_dirLogs < 600) {
+            static DWORD last;
+            DWORD now = GetTickCount();
+            if (now - last >= 500) {
+                last = now; g_dirLogs++;
+                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx",
+                      st, *(float *)(b + 0x20), car,
+                      cn ? *(float *)(cn + 8) : 0.f, cn ? *(float *)(cn + 0xc) : 0.f, cn ? *(float *)(cn + 0x10) : 0.f,
+                      car ? *(float *)(car + 0x194) : 0.f, car ? *(float *)(car + 0x198) : 0.f, car ? *(float *)(car + 0x19c) : 0.f,
+                      car ? *(long *)(car + 0x128) : 0, car ? *(long *)(car + 0x124) : 0, cn ? *(long *)(cn + 0x54) : 0,
+                      body, bn ? *(float *)(bn + 8) : 0.f, bn ? *(float *)(bn + 0xc) : 0.f, bn ? *(float *)(bn + 0x10) : 0.f,
+                      body ? *(long *)(body + 0x128) : 0, body ? *(long *)(body + 0x124) : 0, bn ? *(long *)(bn + 0x54) : 0,
+                      body ? *(long *)(body + 0x188) : 0);
+            }
+        }
+    }
     if (g_log && g_dirLogs < 300 && b && !IsBadReadPtr(b, 0x24) && (*(long *)(b + 0x14) != st0 || *(long *)(b + 0x18) != an0)) {
         g_dirLogs++;
         logf_("director de cadaver %p: estado %ld -> %ld, animacion %lx -> %lx (paso %d, tiempo %.2f, portador %lx, cuerpo %lx)",
