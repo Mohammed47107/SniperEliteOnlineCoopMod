@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp74"
+#define COOP_VERSION "1.3-exp75"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1453,7 +1453,7 @@ static int is_coop_wall(BYTE *o)
 /* cuerpos que alguien esta cargando (coop en red): director y objeto de colision del cuerpo.
  * El "nodo" de un personaje es su objeto de colision dinamico (posicion en +8, banderas en +0x54). */
 static void *g_carryDir[8];
-static BYTE *g_carryColl[8], *g_carrySeen[8];
+static BYTE *g_carryColl[8], *g_carrySeen[8], *g_carryBody[8];
 typedef void *(__fastcall *PFN_PHYSGET)(void *, void *, int);
 static int __cdecl wall_cb(int idx)
 {
@@ -1620,7 +1620,7 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
         if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && st >= 1 && st <= 8 && bn) {
             if (slot < 0) for (k = 0; k < 8; k++) if (!g_carryDir[k]) { slot = k; break; }
             if (slot >= 0 && g_carryColl[slot] != bn) {
-                g_carryDir[slot] = d; g_carryColl[slot] = bn;
+                g_carryDir[slot] = d; g_carryColl[slot] = bn; g_carryBody[slot] = body;
                 logf_("director de cadaver %p: cuerpo %p sin colision (objeto %p, banderas %08lx -> %08lx)", d, body, bn,
                       *(DWORD *)(bn + 0x54), *(DWORD *)(bn + 0x54) | 0x20);
             }
@@ -1630,7 +1630,7 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             if (slot >= 0 && !IsBadWritePtr(bn + 0x54, 4)) *(DWORD *)(bn + 0x54) |= 0x20;
         } else if (slot >= 0) {
             logf_("director de cadaver %p: cuerpo soltado", d);
-            g_carryDir[slot] = NULL; g_carryColl[slot] = NULL;
+            g_carryDir[slot] = NULL; g_carryColl[slot] = NULL; g_carryBody[slot] = NULL;
             for (k = 0; k < 8; k++) g_carrySeen[k] = NULL;
         }
         if (g_log && st == 6 && *(float *)(b + 0x20) >= 1.0f) {
@@ -1672,6 +1672,31 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
         logf_("director de cadaver %p: estado %ld -> %ld, animacion %lx -> %lx (paso %d, tiempo %.2f, portador %lx, cuerpo %lx)",
               d, st0, *(long *)(b + 0x14), an0, *(long *)(b + 0x18), f0, *(float *)(b + 0x20), *(long *)(b + 4), *(long *)(b + 0x10));
     }
+}
+/* 0x552550 (NPC): mueve al personaje con la animacion. Solo en red (0x5525a9) guarda su posicion
+ * en +0x240, marca +0x24c y cada cuadro lo vuelve a poner ahi: el herido queda anclado al suelo
+ * aunque lo lleven al hombro. Para un cuerpo que se esta cargando se hace como en un jugador. */
+static int g_npcCarried;
+typedef void (__fastcall *PFN_NPCROOT)(void *, void *);
+static PFN_NPCROOT oNpcRoot;
+static char __cdecl npc_isnet(void)
+{
+    if (g_npcCarried) return 0;
+    return ((PFN_ISNET)0x60d650)();
+}
+static void __fastcall hkNpcRoot(void *npc, void *unused)
+{
+    int k;
+    g_npcCarried = 0;
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && npc)
+        for (k = 0; k < 8; k++) if (g_carryBody[k] == (BYTE *)npc) g_npcCarried = 1;
+    if (g_npcCarried && !IsBadWritePtr((BYTE *)npc + 0x24c, 1)) {
+        static void *seen;
+        if (seen != npc) { seen = npc; logf_("cuerpo cargado %p: se quita el anclaje de red (+0x24c=%d)", npc, *((BYTE *)npc + 0x24c)); }
+        *((BYTE *)npc + 0x24c) = 0;
+    }
+    oNpcRoot(npc, unused);
+    g_npcCarried = 0;
 }
 typedef void *(__fastcall *PFN_FINDBODY)(void *, void *, float *);
 static PFN_FINDBODY oFindBody;
@@ -1906,6 +1931,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eCu[] = {0xd9, 0x05, 0x4c, 0x83, 0x76, 0x00};
                     oCorpseUpd = (PFN_DIRUPD)detour(0x5f9b80, (void *)hkCorpseUpd, 6, eCu);
+                }
+                {
+                    static const BYTE eNr[] = {0x83, 0xec, 0x34, 0x56, 0x8b, 0xf1};
+                    oNpcRoot = (PFN_NPCROOT)detour(0x552550, (void *)hkNpcRoot, 6, eNr);
+                    patch_call_to(0x5525a9, 0x60d650, (void *)npc_isnet);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
