@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp93"
+#define COOP_VERSION "1.3-exp94"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -704,6 +704,18 @@ static void __fastcall hkDeadUpd(BYTE *e, void *unused)
         tgt = *(DWORD *)(e - 0xc); t0 = *(float *)(e - 8);
     }
     oDeadUpd(e, unused);
+    /* exp94: seguimiento de los tanques (vtabla 0x7174b0): primera vez que se revisan y cada cambio de vida */
+    if (ok && *(DWORD *)(e - 0x28) == 0x7174b0) {
+        static BYTE *tk[32]; static float thp[32]; static int ntk;
+        int q;
+        for (q = 0; q < ntk && tk[q] != e; q++) ;
+        if (q == ntk && ntk < 32) { tk[ntk] = e; thp[ntk] = -12345.f; ntk++; }
+        if (q < ntk && thp[q] != hp) {
+            logf_("tanque [%lu ms, modo %lu]: entidad %p vida %.2f -> %.2f, destino al morir %08lx, temporizador %.2f", GetTickCount(),
+                  *(DWORD *)ADDR_MODE_CURRENT, e - 0x28, thp[q], hp, tgt, *(float *)(e - 8));
+            thp[q] = hp;
+        }
+    }
     if (ok && hp == 0.f) {
         static BYTE *seen[256]; static int n;
         int q;
