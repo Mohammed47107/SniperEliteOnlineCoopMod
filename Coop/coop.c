@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp89"
+#define COOP_VERSION "1.3-exp90"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -622,7 +622,7 @@ static char __cdecl hkIsNet(void)
 /* exp89: mientras F5 esta activo tambien se cuentan los mensajes entre entidades que se envian
  * (0x453ef0(msg, a, b); msg+0 clase de destino, +4 destino (GUID), +0x10 tipo, +0x18 datos) */
 typedef struct { DWORD ra, type, kind, dst, d0, d1; LONG n; } MSGSITE;
-static MSGSITE g_msgSite[256];
+static MSGSITE g_msgSite[512];
 static volatile LONG g_msgOver;
 typedef void (__cdecl *PFN_MSGSEND)(BYTE *, int, int);
 static PFN_MSGSEND oMsgSend;
@@ -632,7 +632,12 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
         DWORD ra = (DWORD)__builtin_return_address(0), type = *(WORD *)(m + 0x10), kind = *(DWORD *)m, dst = *(DWORD *)(m + 4);
         BYTE *dp = *(BYTE **)(m + 0x18);
         int i;
-        for (i = 0; i < 256; i++) {
+        /* ruido: actualizaciones de red de cada cuadro (exp89) */
+        if (ra == 0x455f41 || ra == 0x599dfc || ra == 0x454765 || ra == 0x59eabc || ra == 0x5e4edc || ra == 0x6137a9 || ra == 0x44e17e) {
+            oMsgSend(m, a, b);
+            return;
+        }
+        for (i = 0; i < 512; i++) {
             MSGSITE *e = &g_msgSite[i];
             if (e->n && e->ra == ra && e->type == type && e->dst == dst) { e->n++; break; }
             if (!e->n) {
@@ -641,7 +646,7 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
                 break;
             }
         }
-        if (i == 256) g_msgOver++;
+        if (i == 512) g_msgOver++;
     }
     oMsgSend(m, a, b);
 }
@@ -658,8 +663,8 @@ static void netdiag_dump(void)
     }
     memset(g_netSite, 0, sizeof g_netSite); g_netOver = 0;
     logf_("F5: mensajes entre entidades enviados (desbordados %ld):", g_msgOver);
-    for (i = 0; i < 256 && g_msgSite[i].n; i++)
-        logf_("  tipo %04lx a %08lx (clase %lu) desde %08lx: %ld veces, datos %08lx %08lx", g_msgSite[i].type, g_msgSite[i].dst,
+    for (i = 0; i < 512 && g_msgSite[i].n; i++)
+        logf_("  tipo %04lx a %08lx (origen %08lx) desde %08lx: %ld veces, datos %08lx %08lx", g_msgSite[i].type, g_msgSite[i].dst,
               g_msgSite[i].kind, g_msgSite[i].ra, g_msgSite[i].n, g_msgSite[i].d0, g_msgSite[i].d1);
     memset(g_msgSite, 0, sizeof g_msgSite); g_msgOver = 0;
 }
