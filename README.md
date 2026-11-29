@@ -1,6 +1,6 @@
 # SniperEliteOnlineCoopMod — Sniper Elite (2005, PC Steam): coop online
 
-> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero hay muchos errores conocidos (IA irregular, objetivos, música, paso a la siguiente misión...). La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
+> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero hay muchos errores conocidos (IA irregular, música, paso a la siguiente misión...). La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
 Mod que permite jugar la **campaña de Sniper Elite en coop por red**, al estilo "Seamless Coop": cada jugador en su PC y a pantalla completa, como en un jugador.
 
@@ -21,6 +21,7 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Las zonas que en la campaña exigen a "todos los jugadores" se activan con uno.
 - Los objetos del mapa (munición, botiquines...) reaparecen al rato de recogerlos, como en el multijugador.
 - Más de 2 jugadores (probado con 3 y 4).
+- Objetivos como en la campaña: la brújula apunta al objetivo activo, Tab abre el mapa de Inteligencia (objetivos, descripción y posición de los jugadores) y los objetivos cumplidos se marcan para todos.
 - Cargar cadáveres y heridos vivos al hombro y soltarlos (todavía con animaciones raras; el compañero de Karlshorst solo se suelta en la cinemática).
 
 Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
