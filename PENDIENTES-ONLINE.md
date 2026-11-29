@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp64** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp69**.
+Última prueba: **v1.3-exp68** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp69**.
 
 ## Funciona
 
