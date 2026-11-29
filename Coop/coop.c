@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp95"
+#define COOP_VERSION "1.3-exp99"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -632,6 +632,21 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
         DWORD ra = (DWORD)__builtin_return_address(0), type = *(WORD *)(m + 0x10), kind = *(DWORD *)m, dst = *(DWORD *)(m + 4);
         BYTE *dp = *(BYTE **)(m + 0x18);
         int i;
+        /* exp96: mensaje 0x14 = estado de objetivo (Snipe_ServerEntity_Event_Game 0x59a960 -> marcador
+         * de la lista de objetivos 0x580ac0): datos +0 posicion, +0xc GUID, +0x10 tipo | banderas */
+        if (type == 0x14) {
+            static int n14;
+            if (n14 < 80) {
+                DWORD *sp = (DWORD *)__builtin_frame_address(0), r[4] = {0}, k = 0, j;
+                n14++;
+                for (j = 1; j < 64 && k < 4 && !IsBadReadPtr(sp + j, 4); j++) if (sp[j] > 0x401000 && sp[j] < 0x6b0000) r[k++] = sp[j];
+                if (dp && !IsBadReadPtr(dp, 0x14))
+                    logf_("objetivo msg 0x14 [modo %lu]: %08lx -> %08lx datos guid %08lx tipo %lu banderas %lx pos (%.1f, %.1f, %.1f) | pila %08lx %08lx %08lx %08lx",
+                          *(DWORD *)ADDR_MODE_CURRENT, kind, dst, *(DWORD *)(dp + 0xc), *(DWORD *)(dp + 0x10) & 0x1fffffff, *(DWORD *)(dp + 0x10) >> 29,
+                          *(float *)dp, *(float *)(dp + 4), *(float *)(dp + 8), r[0], r[1], r[2], r[3]);
+                else logf_("objetivo msg 0x14 [modo %lu]: %08lx -> %08lx sin datos (%p)", *(DWORD *)ADDR_MODE_CURRENT, kind, dst, dp);
+            }
+        }
         /* ruido: actualizaciones de red de cada cuadro (exp89) */
         if (ra == 0x455f41 || ra == 0x599dfc || ra == 0x454765 || ra == 0x59eabc || ra == 0x5e4edc || ra == 0x6137a9 || ra == 0x44e17e) {
             oMsgSend(m, a, b);
@@ -1164,8 +1179,54 @@ static char __fastcall hkPSTrig(void *self, void *unused)
     return r;
 }
 
+/* exp96: lista de objetivos (pantalla de Inteligencia 0x4ac8xx y brujula). 0x7ae238[i] (cuantos:
+ * 0x7ae2b8) -> registro; registro+0xc = marcador (vtabla 0x71c924, clase 0x800c): +0x10 posicion,
+ * +0x20 tipo (3 principal, 4 secundario, 6 oculto), +0x28 GUID, +0x2c completado, +0x2e visible.
+ * Solo los cambia el mensaje 0x14 (0x580ac0 -> 0x59a9c0). 0x7584b0/b4 = objetivo de la brujula. */
+typedef char (__fastcall *PFN_MARKMSG)(BYTE *, void *, BYTE *);
+static PFN_MARKMSG oMarkMsg;
+static char __fastcall hkMarkMsg(BYTE *mk, void *unused, BYTE *m)
+{
+    static int n;
+    if (g_log && n < 80 && m && !IsBadReadPtr(m, 0x1c) && *(WORD *)(m + 0x10) == 0x14) {
+        n++;
+        logf_("objetivo: marcador %p recibe 0x14 de %08lx (tipo antes %ld)", mk, *(DWORD *)(m + 4), mk && !IsBadReadPtr(mk, 0x30) ? *(long *)(mk + 0x20) : -1);
+    }
+    return oMarkMsg(mk, unused, m);
+}
+static void obj_dump(void)
+{
+    static DWORD last, sig;
+    DWORD now = GetTickCount(), h = 2166136261u;
+    long n = *(long *)0x7ae2b8, i;
+    char buf[1400];
+    int len;
+    if (!g_log || now - last < 1000) return;
+    last = now;
+    if (n < 0 || n > 32) n = 0;
+    for (i = 0; i < n; i++) {
+        BYTE *r = *(BYTE **)(0x7ae238 + i * 4), *mk = r && !IsBadReadPtr(r, 0x10) ? *(BYTE **)(r + 0xc) : NULL;
+        h = (h ^ (DWORD)mk) * 16777619u;
+        if (mk && !IsBadReadPtr(mk, 0x34)) h = (h ^ *(DWORD *)(mk + 0x20) ^ (*(DWORD *)(mk + 0x2c) << 4) ^ *(DWORD *)(mk + 0x28)) * 16777619u;
+    }
+    h ^= *(DWORD *)0x7584b0 * 31 + *(DWORD *)0x7584b4 + (DWORD)n * 7 + *(DWORD *)0x757530 * 131;
+    if (h == sig) return;
+    sig = h;
+    len = snprintf(buf, sizeof buf, "objetivos [modo %lu, mision %ld]: %ld, brujula guid %08lx idx %ld:", *(DWORD *)ADDR_MODE_CURRENT,
+                   *(long *)0x757530, n, *(DWORD *)0x7584b0, *(long *)0x7584b4);
+    for (i = 0; i < n && len < (int)sizeof buf - 80; i++) {
+        BYTE *r = *(BYTE **)(0x7ae238 + i * 4), *mk = r && !IsBadReadPtr(r, 0x10) ? *(BYTE **)(r + 0xc) : NULL;
+        if (mk && !IsBadReadPtr(mk, 0x34))
+            len += snprintf(buf + len, sizeof buf - len, " [%ld %p t%ld g%lx c%d v%d (%.0f,%.0f,%.0f)]", i, mk, *(long *)(mk + 0x20), *(DWORD *)(mk + 0x28),
+                            mk[0x2c], mk[0x2e], *(float *)(mk + 0x10), *(float *)(mk + 0x14), *(float *)(mk + 0x18));
+        else len += snprintf(buf + len, sizeof buf - len, " [%ld %p sin marcador]", i, r);
+    }
+    logf_("%s", buf);
+}
+
 static void __fastcall hkLocalUpd(void *self, void *unused)
 {
+    obj_dump();
     int prev = g_curLocal;
     g_gameTid = GetCurrentThreadId();
     if (g_suicideReq && InterlockedExchange(&g_suicideReq, 0)) {
@@ -1174,14 +1235,20 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
     }
     /* en red los objetivos se cargan antes de que existan las entidades del nivel y la lista
      * queda vacia: con el jugador ya en el nivel (~2 s), se cargan otra vez (una vez por nivel) */
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !g_objRetried && ++g_objFrames > 120) {
+    /* exp99: en el jugador 2 los marcadores pueden tardar mas en llegar (Supply Raid tras pasar de
+     * mision: a los 2 s seguia en 0): se reintenta cada segundo mientras siga en 0, hasta 2 minutos */
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !g_objRetried && ++g_objFrames > 120
+        && (g_objFrames - 120) % 60 == 0) {
         long m = *(long *)0x757530;
-        g_objRetried = 1;
         if (m >= 0 && *(long *)0x7ae2b8 == 0) {
             ((void (__cdecl *)(int))0x4a5580)((int)m);
-            logf_("objetivos: la mision %ld tenia 0; recargados -> %ld", m, *(long *)0x7ae2b8);
-        } else
+            if (*(long *)0x7ae2b8 || g_objFrames == 121 || g_objFrames > 7200)
+                logf_("objetivos: la mision %ld tenia 0; recargados -> %ld (cuadro %d)", m, *(long *)0x7ae2b8, g_objFrames);
+            if (*(long *)0x7ae2b8 || g_objFrames > 7200) g_objRetried = 1;
+        } else {
+            g_objRetried = 1;
             logf_("objetivos: mision %ld con %ld objetivos (sin recargar)", m, *(long *)0x7ae2b8);
+        }
     }
     /* fin de mision: en un jugador, el servidor local (0x614d80, que en red no se ejecuta) ve la
      * mision terminada (0x4a5a00: cumplida o fallida, pasada la espera) y pide el resumen y la
@@ -2387,6 +2454,16 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         /* 0x5175e0 (valor por tipo: 10 en red, 14,14 en campana) se deja como en red: con 14,14
                          * la TNT lanzada sangraba y aguantaba 2 disparos (exp85) */
                         0x503516,                       /* icono de la TNT en el HUD */
+                        /* exp97: brujula del HUD (0x50e1a0): en red apunta como en el multijugador (0x504a40);
+                         * en campana, al objetivo activo mas cercano (0x509a90, marcadores de 0x7ae238) */
+                        0x50e1a3,
+                        /* exp98: Tab (mapa, tecla +0x50 de 0x5646a0): en red abre el menu del multijugador
+                         * (0x4a2080) y no la pantalla de Inteligencia de la campana (0x4a1680), que es la
+                         * que muestra los objetivos y elige a cual apunta la brujula */
+                        0x564714, 0x564787,
+                        /* exp99: flechas de los jugadores en el mapa de la Inteligencia (0x4ad4c0 recorre
+                         * los jugadores de 0x75a390; en red no dibuja ninguno) */
+                        0x4ad4da,
                     };
                     int k;
                     for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
@@ -2519,6 +2596,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     {
                         static const BYTE eMs[] = {0x8b,0x44,0x24,0x04,0x83,0xf8,0xff};
                         oMStart = (PFN_MSTART)detour(0x4a5d80, (void *)hkMStart, 7, eMs);
+                    }
+                    {
+                        static const BYTE eMk[] = {0x8b, 0x44, 0x24, 0x04, 0x85, 0xc0};
+                        oMarkMsg = (PFN_MARKMSG)detour(0x580ac0, (void *)hkMarkMsg, 6, eMk);
                     }
                 }
             }
