@@ -25,8 +25,8 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp99"
-static int g_objFrames, g_objRetried;
+#define COOP_VERSION "1.3-exp100"
+static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
@@ -319,7 +319,7 @@ static char __cdecl hkLoad(const char *name)
         else if (level_redirect(name, alt, sizeof alt)) { logf_("online: mapa %s -> %s", name, alt); name = alt; }
         if (strstr(name, "nvironment")) {
             memset(g_pActors, 0, sizeof g_pActors);
-            g_objFrames = 0; g_objRetried = 0;
+            g_objFrames = 0; g_objRetried = 0; g_objMk = 0;
             memset(g_seenTrig, 0, sizeof g_seenTrig);
             memset(g_wallSeen, 0, sizeof g_wallSeen);
             memset(g_seenPS, 0, sizeof g_seenPS);
@@ -1235,19 +1235,27 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
     }
     /* en red los objetivos se cargan antes de que existan las entidades del nivel y la lista
      * queda vacia: con el jugador ya en el nivel (~2 s), se cargan otra vez (una vez por nivel) */
-    /* exp99: en el jugador 2 los marcadores pueden tardar mas en llegar (Supply Raid tras pasar de
-     * mision: a los 2 s seguia en 0): se reintenta cada segundo mientras siga en 0, hasta 2 minutos */
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !g_objRetried && ++g_objFrames > 120
-        && (g_objFrames - 120) % 60 == 0) {
+    /* exp100: en el jugador 2 los marcadores de objetivos (lista 0x75a54c: {cubetas, cuantas},
+     * nodos {entidad, ant, sig}) llegan del anfitrion de a poco (Supply Raid: 2, luego 1 de 8). Cada
+     * segundo se cuentan y, si cambio el numero, se rearma la lista de objetivos (0x4a5580 libera los
+     * registros y los vuelve a crear), solo con los menus cerrados (0x7adb1a). El anfitrion no lo
+     * necesita: los tiene todos desde el principio. */
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !*(BYTE *)0x804a14 && ++g_objFrames > 120
+        && (g_objFrames - 120) % 60 == 0 && !*(BYTE *)0x7adb1a) {
         long m = *(long *)0x757530;
-        if (m >= 0 && *(long *)0x7ae2b8 == 0) {
+        DWORD **bk = *(DWORD ***)0x75a54c, nb = *(DWORD *)0x75a550, b;
+        int n = 0;
+        if (bk && nb && nb < 0x10000 && !IsBadReadPtr(bk, nb * 4))
+            for (b = 0; b < nb; b++) {
+                DWORD *e = bk[b];
+                while (e && n < 1000 && !IsBadReadPtr(e, 12)) { n++; e = (DWORD *)e[2]; }
+            }
+        if (m >= 0 && n != g_objMk) {
+            long before = *(long *)0x7ae2b8;
             ((void (__cdecl *)(int))0x4a5580)((int)m);
-            if (*(long *)0x7ae2b8 || g_objFrames == 121 || g_objFrames > 7200)
-                logf_("objetivos: la mision %ld tenia 0; recargados -> %ld (cuadro %d)", m, *(long *)0x7ae2b8, g_objFrames);
-            if (*(long *)0x7ae2b8 || g_objFrames > 7200) g_objRetried = 1;
-        } else {
-            g_objRetried = 1;
-            logf_("objetivos: mision %ld con %ld objetivos (sin recargar)", m, *(long *)0x7ae2b8);
+            logf_("objetivos: %d marcadores (antes %d) en la mision %ld; lista rearmada %ld -> %ld (cuadro %d)",
+                  n, g_objMk, m, before, *(long *)0x7ae2b8, g_objFrames);
+            g_objMk = n;
         }
     }
     /* fin de mision: en un jugador, el servidor local (0x614d80, que en red no se ejecuta) ve la
