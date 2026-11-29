@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp94"
+#define COOP_VERSION "1.3-exp95"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -725,6 +725,52 @@ static void __fastcall hkDeadUpd(BYTE *e, void *unused)
             logf_("muerto [%lu ms, modo %lu]: entidad %p (vtabla %08lx) destino al morir %08lx, temporizador %.2f -> %.2f, 0x768be4=%d%s",
                   GetTickCount(), *(DWORD *)ADDR_MODE_CURRENT, e - 0x28, *(DWORD *)(e - 0x28), tgt, t0, *(float *)(e - 8),
                   *(BYTE *)0x768be4, (t0 == 0.f && *(float *)(e - 8) != 0.f) ? " -> MENSAJE ENVIADO" : "");
+        }
+    }
+}
+/* exp95 (Supply Raid, objetivo 7): online el tanque con tripulacion nunca pasa por 0x57bc70, asi que
+ * al morir no avisa a su destino (0x18aed) y el objetivo no se cumple. Cada medio segundo se buscan
+ * en las listas de entidades (tablas hash {cubetas, cuenta}, cadena e[0]=entidad, e[2]=siguiente) las
+ * de vtabla 0x7174b0; si una tiene vida 0, temporizador 0 y destino, se le pasa 0x57bc70 a mano. */
+static void tank_scan(void)
+{
+    static const DWORD lists[] = {0x75a380, 0x75a340, 0x75a354, 0x75a378, 0x75a51c};
+    static BYTE *seen[64]; static float shp[64]; static int nseen;
+    static DWORD last;
+    int l;
+    if (!g_online || *(DWORD *)ADDR_MODE_CURRENT != MODE_COOP_NET || GetTickCount() - last < 500) return;
+    last = GetTickCount();
+    for (l = 0; l < 5; l++) {
+        BYTE **bk; DWORD cnt, i;
+        if (IsBadReadPtr((void *)lists[l], 8)) continue;
+        bk = *(BYTE ***)lists[l]; cnt = *(DWORD *)(lists[l] + 4);
+        if (!bk || cnt == 0 || cnt > 4096 || IsBadReadPtr(bk, cnt * 4)) continue;
+        for (i = 0; i < cnt; i++) {
+            BYTE *e = bk[i];
+            int guard = 0;
+            while (e && guard++ < 256 && !IsBadReadPtr(e, 12)) {
+                BYTE *a = *(BYTE **)e, *vb;
+                e = *(BYTE **)(e + 8);
+                if (!a || IsBadReadPtr(a, 0x30) || *(DWORD *)a != 0x7174b0 || IsBadReadPtr(*(BYTE **)(a + 4), 12)) continue;
+                vb = *(BYTE **)(a + 4);
+                if (IsBadReadPtr(a + 0x28 + *(int *)(vb + 8) + 8, 4)) continue;
+                {
+                    float hp = *(float *)(a + 0x28 + *(int *)(vb + 8) + 8);
+                    DWORD tgt = *(DWORD *)(a + 0x1c);
+                    float tm = *(float *)(a + 0x20);
+                    int q;
+                    for (q = 0; q < nseen && seen[q] != a; q++) ;
+                    if (q == nseen && nseen < 64) { seen[nseen] = a; shp[nseen] = -12345.f; nseen++; }
+                    if (q < nseen && shp[q] != hp) {
+                        if (g_log) logf_("tanque (lista %08lx): entidad %p vida %.2f -> %.2f, destino al morir %08lx, temporizador %.2f", lists[l], a, shp[q], hp, tgt, tm);
+                        shp[q] = hp;
+                    }
+                    if (hp <= 0.f && tm == 0.f && tgt != 0x3e7 && tgt != 0) {
+                        logf_("tanque %p destruido sin avisar: se le pasa la revision de muerte (destino %08lx)", a, tgt);
+                        (oDeadUpd ? oDeadUpd : (PFN_DEADUPD)0x57bc70)(a + 0x28, NULL);
+                    }
+                }
+            }
         }
     }
 }
@@ -1956,6 +2002,7 @@ static void __cdecl hkPhStep(void)
 {
     BYTE *n = g_wpCarN;
     carry_nocoll();
+    tank_scan();
     if (n && !IsBadReadPtr(n + 0x54, 4)) { DWORD f = *(DWORD *)(n + 0x54); g_phSteps++; g_phStepOr |= f; g_phStepAnd &= f; }
     oPhStep();
 }
