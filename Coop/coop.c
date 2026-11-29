@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp73"
+#define COOP_VERSION "1.3-exp74"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1633,11 +1633,29 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             g_carryDir[slot] = NULL; g_carryColl[slot] = NULL;
             for (k = 0; k < 8; k++) g_carrySeen[k] = NULL;
         }
-        if (g_log && st != 0 && g_dirLogs < 600) {
+        if (g_log && st == 6 && *(float *)(b + 0x20) >= 1.0f) {
+            /* volcado unico por carga, 1 s despues de tener el cuerpo en el hombro, para comparar
+             * herido vivo (portador congelado) con cadaver (camina) y con un jugador */
+            static void *dumped[8];
+            int q, seen = 0;
+            for (q = 0; q < 8; q++) if (dumped[q] == d) seen = 1;
+            if (!seen) {
+                for (q = 0; q < 7; q++) dumped[q] = dumped[q + 1];
+                dumped[7] = d;
+                logf_("=== carga: volcado en el paso 6 (modo %lu, director %p) ===", *(DWORD *)ADDR_MODE_CURRENT, d);
+                dump_block("director", b, 0x40);
+                if (car) dump_block("portador", car, 0x340);
+                if (cn) dump_block("portador-nodo", cn, 0x80);
+                if (body) dump_block("cuerpo", body, 0x340);
+                if (bn) dump_block("cuerpo-nodo", bn, 0x80);
+            }
+        }
+        if (g_log && st != 0) {
             static DWORD last;
+            static int lines;
             DWORD now = GetTickCount();
-            if (now - last >= 500) {
-                last = now; g_dirLogs++;
+            if (now - last >= 500 && lines < 3000) {
+                last = now; lines++;
                 logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx",
                       st, *(float *)(b + 0x20), car,
                       cn ? *(float *)(cn + 8) : 0.f, cn ? *(float *)(cn + 0xc) : 0.f, cn ? *(float *)(cn + 0x10) : 0.f,
