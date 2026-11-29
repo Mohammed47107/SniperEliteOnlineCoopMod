@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp82"
+#define COOP_VERSION "1.3-exp83"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1513,6 +1513,29 @@ static void carry_release(BYTE *bn)
  * lista de cuerpos cargables (0x75a380, tabla hash: {cubetas, cuenta}, cadena e[0]=personaje,
  * e[2]=siguiente) con salud <= 0 (personaje + desplazamiento + 0x30, como 0x5e69e0). */
 static volatile LONG g_woundSet;
+/* exp83: la prueba de solapamiento 0x6302f0 recorre otro grupo de objetos (0x75eaf0), piezas que
+ * se mueven con la animacion; cada una guarda en +4 el id de su dueno (el que da vtabla+0x1c del
+ * nodo). Las de heridos y muertos se ignoran (sin colision con los jugadores, como en la campana). */
+static DWORD g_woundId[64];
+static int g_woundN;
+typedef DWORD (__fastcall *PFN_NODEID)(void *, void *);
+static char __cdecl part_cb(BYTE *node, BYTE *cand)
+{
+    if (cand && !IsBadReadPtr(cand, 0x58) && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        DWORD id = *(DWORD *)(cand + 4);
+        int i;
+        for (i = 0; i < g_woundN; i++) if (g_woundId[i] == id) {
+            static DWORD seen[32]; int q;
+            for (q = 0; q < 32 && seen[q] && seen[q] != (DWORD)cand; q++) ;
+            if (q < 32 && !seen[q]) {
+                seen[q] = (DWORD)cand;
+                if (g_log) logf_("pieza %p (vtabla %08lx, dueno %08lx, banderas %08lx) de un herido: ignorada al mover %p", cand, *(DWORD *)cand, id, *(DWORD *)(cand + 0x54), node);
+            }
+            return 1;
+        }
+    }
+    return ((char (__cdecl *)(BYTE *, BYTE *))0x62ef60)(node, cand);
+}
 static void wounded_nocoll(void)
 {
     BYTE **bk;
@@ -1520,6 +1543,7 @@ static void wounded_nocoll(void)
     if (*(DWORD *)ADDR_MODE_CURRENT != MODE_COOP_NET) return;
     if (IsBadReadPtr((void *)0x75a380, 8)) return;
     bk = *(BYTE ***)0x75a380; cnt = *(DWORD *)0x75a384;
+    g_woundN = 0;
     if (!bk || cnt > 4096 || IsBadReadPtr(bk, cnt * 4)) return;
     for (i = 0; i < cnt; i++) {
         BYTE *e = bk[i];
@@ -1533,6 +1557,13 @@ static void wounded_nocoll(void)
             if (*(float *)(a + *(int *)(vb + 8) + 0x30) > 0.f) continue;
             n = *(BYTE **)(a + *(int *)(vb + 8) + 0x10);
             if (!n || IsBadWritePtr(n + 0x54, 4)) continue;
+            if (g_woundN < 64 && !IsBadReadPtr(*(BYTE **)n, 0x20)) {
+                DWORD id = ((PFN_NODEID)(*(DWORD **)n)[7])(n, NULL);
+                static DWORD logged[32]; int q;
+                g_woundId[g_woundN++] = id;
+                for (q = 0; q < 32 && logged[q] && logged[q] != id; q++) ;
+                if (q < 32 && !logged[q]) { logged[q] = id; if (g_log) logf_("herido/muerto %p (nodo %p, banderas %08lx): id de dueno %08lx", a, n, *(DWORD *)(n + 0x54), id); }
+            }
             if (!(*(DWORD *)(n + 0x54) & 0xa0)) {
                 static void *seen[32]; int q;
                 *(DWORD *)(n + 0x54) |= 0x20; g_woundSet++;
@@ -2123,6 +2154,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     static const DWORD pushes[] = {0x631a60, 0x63269c, 0x632a35, 0x633cff};
                     int k;
                     for (k = 0; k < 4; k++) patch_push(pushes[k], 0x6308c0, (void *)wall_cb);
+                    patch_push(0x630ea0, 0x62ef60, (void *)part_cb);
+                    patch_push(0x63117b, 0x62ef60, (void *)part_cb);
+                    patch_push(0x63134b, 0x62ef60, (void *)part_cb);
                 }
                 {
                     static const BYTE eCu[] = {0xd9, 0x05, 0x4c, 0x83, 0x76, 0x00};
