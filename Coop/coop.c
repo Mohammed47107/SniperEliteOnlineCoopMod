@@ -1534,7 +1534,32 @@ static char __cdecl part_cb(BYTE *node, BYTE *cand)
             return 1;
         }
     }
-    return ((char (__cdecl *)(BYTE *, BYTE *))0x62ef60)(node, cand);
+    {
+        char r = ((char (__cdecl *)(BYTE *, BYTE *))0x62ef60)(node, cand);
+        if (!r && g_log && cand && !IsBadReadPtr(cand, 0x58)) {
+            /* lo que frena a un jugador: anotar cada objeto una vez (tipo, dueno, banderas, posicion) */
+            int k, pl = 0;
+            for (k = 0; k < 8 && !pl; k++) {
+                BYTE *a = (BYTE *)g_pActors[k], *vb;
+                if (!a || IsBadReadPtr(a, 0x2e4) || *(DWORD *)a != 0x7197f8 || IsBadReadPtr(*(BYTE **)(a + 4), 12)) continue;
+                vb = *(BYTE **)(a + 4);
+                if (!IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4) && *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc) == node) pl = 1;
+            }
+            if (pl) {
+                static DWORD seen[64]; int q;
+                for (q = 0; q < 64 && seen[q] && seen[q] != (DWORD)cand; q++) ;
+                if (q < 64 && !seen[q]) {
+                    seen[q] = (DWORD)cand;
+                    logf_("jugador (nodo %p) frenado por la pieza %p: vtabla %08lx dueno %08lx banderas %08lx en (%.2f, %.2f, %.2f) caja (%.2f..%.2f, %.2f..%.2f, %.2f..%.2f)",
+                          node, cand, *(DWORD *)cand, *(DWORD *)(cand + 4), *(DWORD *)(cand + 0x54),
+                          *(float *)(cand + 8), *(float *)(cand + 0xc), *(float *)(cand + 0x10),
+                          ((float *)(cand + 0x38))[0], ((float *)(cand + 0x38))[1], ((float *)(cand + 0x38))[2],
+                          ((float *)(cand + 0x38))[3], ((float *)(cand + 0x38))[4], ((float *)(cand + 0x38))[5]);
+                }
+            }
+        }
+        return r;
+    }
 }
 static void wounded_nocoll(void)
 {
