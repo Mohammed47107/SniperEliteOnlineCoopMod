@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp81"
+#define COOP_VERSION "1.3-exp82"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1508,9 +1508,44 @@ static void carry_release(BYTE *bn)
     for (c = 0; c < 8; c++) if (g_relColl[c] == bn || (!g_relColl[c] && f < 0)) { f = c; if (g_relColl[c] == bn) break; }
     if (f >= 0) { g_relColl[f] = bn; g_relTime[f] = GetTickCount(); }
 }
+/* exp82: en la campana los heridos y muertos no chocan con el jugador (su nodo tiene el bit 0x20);
+ * en red el herido vivo lo pierde. Cada paso de fisica se pone el 0x20 a todo personaje de la
+ * lista de cuerpos cargables (0x75a380, tabla hash: {cubetas, cuenta}, cadena e[0]=personaje,
+ * e[2]=siguiente) con salud <= 0 (personaje + desplazamiento + 0x30, como 0x5e69e0). */
+static volatile LONG g_woundSet;
+static void wounded_nocoll(void)
+{
+    BYTE **bk;
+    DWORD cnt, i;
+    if (*(DWORD *)ADDR_MODE_CURRENT != MODE_COOP_NET) return;
+    if (IsBadReadPtr((void *)0x75a380, 8)) return;
+    bk = *(BYTE ***)0x75a380; cnt = *(DWORD *)0x75a384;
+    if (!bk || cnt > 4096 || IsBadReadPtr(bk, cnt * 4)) return;
+    for (i = 0; i < cnt; i++) {
+        BYTE *e = bk[i];
+        int guard = 0;
+        while (e && guard++ < 256 && !IsBadReadPtr(e, 12)) {
+            BYTE *a = *(BYTE **)e, *vb, *n;
+            e = *(BYTE **)(e + 8);
+            if (!a || IsBadReadPtr(a, 8) || IsBadReadPtr(*(BYTE **)(a + 4), 12)) continue;
+            vb = *(BYTE **)(a + 4);
+            if (IsBadReadPtr(a + *(int *)(vb + 8) + 0x10, 0x24)) continue;
+            if (*(float *)(a + *(int *)(vb + 8) + 0x30) > 0.f) continue;
+            n = *(BYTE **)(a + *(int *)(vb + 8) + 0x10);
+            if (!n || IsBadWritePtr(n + 0x54, 4)) continue;
+            if (!(*(DWORD *)(n + 0x54) & 0xa0)) {
+                static void *seen[32]; int q;
+                *(DWORD *)(n + 0x54) |= 0x20; g_woundSet++;
+                for (q = 0; q < 32 && seen[q] && seen[q] != a; q++) ;
+                if (q < 32 && !seen[q]) { seen[q] = a; if (g_log) logf_("herido %p (nodo %p): sin colision con los jugadores, como en la campana", a, n); }
+            }
+        }
+    }
+}
 static void carry_nocoll(void)
 {
     int c;
+    wounded_nocoll();
     for (c = 0; c < 8; c++) {
         BYTE *bn = g_carryColl[c];
         if (bn && !IsBadWritePtr(bn + 0x54, 4) && !(*(DWORD *)(bn + 0x54) & 0x20)) { *(DWORD *)(bn + 0x54) |= 0x20; g_bodyLost++; }
@@ -1812,7 +1847,7 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             DWORD now = GetTickCount();
             if (now - last >= 500 && lines < 3000) {
                 last = now; lines++;
-                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx | nodo-vel portador (%.2f, %.2f, %.2f) | fisica: pasos %ld (banderas or %05lx and %05lx) integrar %ld (or %05lx and %05lx) mover %ld reposo %ld otro %ld cuerpo-sin-0x20 %ld [muestra v(%.2f %.2f %.2f | %.2f %.2f %.2f) n(%.2f %.2f %.2f) +50 %08lx band %05lx dt %.4f -> v(%.2f %.2f %.2f)]",
+                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx | nodo-vel portador (%.2f, %.2f, %.2f) | fisica: pasos %ld (banderas or %05lx and %05lx) integrar %ld (or %05lx and %05lx) mover %ld reposo %ld otro %ld cuerpo-sin-0x20 %ld heridos-0x20 %ld [muestra v(%.2f %.2f %.2f | %.2f %.2f %.2f) n(%.2f %.2f %.2f) +50 %08lx band %05lx dt %.4f -> v(%.2f %.2f %.2f)]",
                       st, *(float *)(b + 0x20), car,
                       cn ? *(float *)(cn + 8) : 0.f, cn ? *(float *)(cn + 0xc) : 0.f, cn ? *(float *)(cn + 0x10) : 0.f,
                       car ? *(float *)(car + 0x194) : 0.f, car ? *(float *)(car + 0x198) : 0.f, car ? *(float *)(car + 0x19c) : 0.f,
@@ -1821,10 +1856,10 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
                       body ? *(long *)(body + 0x128) : 0, body ? *(long *)(body + 0x124) : 0, bn ? *(long *)(bn + 0x54) : 0,
                       body ? *(long *)(body + 0x188) : 0,
                       cn ? *(float *)(cn + 0x58) : 0.f, cn ? *(float *)(cn + 0x5c) : 0.f, cn ? *(float *)(cn + 0x60) : 0.f,
-                      g_phSteps, g_phStepOr, g_phStepAnd, g_phInts, g_phIntOr, g_phIntAnd, g_phMoves, g_phRest, g_phOther, g_bodyLost,
+                      g_phSteps, g_phStepOr, g_phStepAnd, g_phInts, g_phIntOr, g_phIntAnd, g_phMoves, g_phRest, g_phOther, g_bodyLost, g_woundSet,
                       g_phSmp[0], g_phSmp[1], g_phSmp[2], g_phSmp[3], g_phSmp[4], g_phSmp[5], g_phSmp[6], g_phSmp[7], g_phSmp[8],
                       *(DWORD *)(g_phSmp + 9), *(DWORD *)(g_phSmp + 10), g_phSmp[11], g_phSmp[12], g_phSmp[13], g_phSmp[14]);
-                g_phSteps = g_phInts = g_phMoves = g_phRest = g_phOther = g_bodyLost = 0; memset(g_phSmp, 0, sizeof g_phSmp); g_phStepOr = g_phIntOr = 0; g_phStepAnd = g_phIntAnd = 0xffffffff;
+                g_phSteps = g_phInts = g_phMoves = g_phRest = g_phOther = g_bodyLost = g_woundSet = 0; memset(g_phSmp, 0, sizeof g_phSmp); g_phStepOr = g_phIntOr = 0; g_phStepAnd = g_phIntAnd = 0xffffffff;
             }
         }
     }
