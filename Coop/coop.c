@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp86"
+#define COOP_VERSION "1.3-exp87"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1870,6 +1870,23 @@ static void __cdecl hkPhInt(BYTE *n, float dt)
         }
     }
 }
+/* exp87 (Supply Raid, error 29): 0x5f4d00/0x5f4d50 = nodo de recorrido de vehiculo por indice
+ * (tabla 0x7e2598, cuenta 0x7e2590). Al destruir el tanque se pide un indice que no existe
+ * ("Call to GetNode with invalid reference"). Se anota indice, cuenta y quien lo pide. */
+typedef void *(__cdecl *PFN_TRKNODE)(DWORD);
+static PFN_TRKNODE oTrkNode1, oTrkNode2;
+static void trk_log(int which, DWORD idx, DWORD *sp)
+{
+    static int n;
+    DWORD i, k = 0, r[6] = {0};
+    if (!g_log || n >= 40 || (idx & 0xffff) < *(DWORD *)0x7e2590) return;
+    n++;
+    for (i = 0; i < 64 && k < 6 && !IsBadReadPtr(sp + i, 4); i++) if (sp[i] > 0x401000 && sp[i] < 0x6b0000) r[k++] = sp[i];
+    logf_("recorrido de vehiculo: nodo %lu pedido (%d), solo hay %lu nodos | pila %08lx %08lx %08lx %08lx %08lx %08lx",
+          idx & 0xffff, which, *(DWORD *)0x7e2590, r[0], r[1], r[2], r[3], r[4], r[5]);
+}
+static void *__cdecl hkTrkNode1(DWORD idx) { trk_log(1, idx, (DWORD *)__builtin_frame_address(0)); return oTrkNode1(idx); }
+static void *__cdecl hkTrkNode2(DWORD idx) { trk_log(2, idx, (DWORD *)__builtin_frame_address(0)); return oTrkNode2(idx); }
 static int g_dirLogs;
 static void __fastcall hkCorpseUpd(void *d, void *unused)
 {
@@ -2243,6 +2260,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     static const BYTE eSt[] = {0xa1, 0x98, 0x94, 0x81, 0x00};
                     static const BYTE eIn[] = {0xa0, 0x3c, 0x95, 0x81, 0x00};
                     oPhStep = (PFN_PHSTEP)detour(0x634af0, (void *)hkPhStep, 5, eSt);
+                    {
+                        static const BYTE eT[] = {0x0f, 0xb7, 0x44, 0x24, 0x04};
+                        oTrkNode1 = (PFN_TRKNODE)detour(0x5f4d00, (void *)hkTrkNode1, 5, eT);
+                        oTrkNode2 = (PFN_TRKNODE)detour(0x5f4d50, (void *)hkTrkNode2, 5, eT);
+                        logf_("recorridos de vehiculo: %lu nodos al instalar", *(DWORD *)0x7e2590);
+                    }
                     if (g_log) oPhInt = (PFN_PHINT)detour(0x634660, (void *)hkPhInt, 5, eIn);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
