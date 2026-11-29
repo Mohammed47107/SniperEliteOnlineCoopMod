@@ -2,7 +2,7 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp64** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp66**.
+Última prueba: **v1.3-exp64** (2026-11-28). Instalada para la próxima prueba: **v1.3-exp67**.
 
 ## Funciona
 
@@ -58,7 +58,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 26. **Los enemigos no sueltan armas** al morir, o las sueltan en otro sitio: aparecen en el minimapa.
 
 ### Misión / guion
-12. **Acción bloqueada**: no se puede cargar al compañero herido (es esencial en Karlshorst) ni plantar TNT, cargas o trampas de cable. La TNT del nivel actúa como mina de proximidad. *Pista: puede ir ligado al error 6 (ragdoll del multijugador). En un jugador, un enemigo que muere por una explosión queda en ragdoll, sin animación de muerte, y tampoco se puede cargar. Pero el compañero herido sí hace su animación de herido, así que en su caso habría otra causa (o además).*
+12. **Acción bloqueada**: no se puede cargar al compañero herido (es esencial en Karlshorst) ni plantar TNT, cargas o trampas de cable. La TNT del nivel actúa como mina de proximidad. También en Disable Katyusha. *Pista: puede ir ligado al error 6 (ragdoll del multijugador). En un jugador, un enemigo que muere por una explosión queda en ragdoll, sin animación de muerte, y tampoco se puede cargar. Pero el compañero herido sí hace su animación de herido, así que en su caso habría otra causa (o además). Código: 0x5e69e0 busca el cuerpo cargable más cercano (lista 0x75a380): salud <= 0, sin la marca de +0x10, tipo de 0x553570 (clase 0x801f → 0xf cadáver; 0x8016 → 0x1c), velocidad (+0x34) <= 0,05, a menos de 2 m y con sitio en el inventario; luego 0x5e4720 añade la acción. exp67: F6 anota cada candidato y el resultado.*
 13. **Reloj de misión** parado en 0. Los **tanques** no atacan: en Karlshorst el ruso apareció en otro sitio, pero no hace nada; en el Reichstag uno sigue al jugador con el cañón, pero no dispara.
 14. **Objetivos** (exp48: el anfitrión sí carga los objetivos de la misión —6 en Karlshorst, 14 en Nordsig HW Plant—; el jugador 2 carga 0, porque las entidades de objetivo solo existen en el servidor): el texto se queda fijo en "Compass pointer: Objective 1" y la lista de objetivos sale vacía. Los textos de aviso de objetivos solo le salen al host; deben salirle también al jugador 2.
 30. **Tab (mapa)** abre el menú del modo online, igual que Escape, en vez del mapa/inteligencia de la campaña. En ese modo Tab sería la tabla de jugadores, que no está implementada.
@@ -80,6 +80,7 @@ Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores 
 - Registro de **fin de misión** (exp47, con `Log=1`): cada cambio de las banderas fallida / cumplida / salir y del estado de ronda del servidor.
 - **F10** (solo con `Log=1`): volcado del jugador local y de su personaje en el registro.
 - **F11**: suicidio del jugador de esa ventana (solo coop en red).
+- **F6** (solo con `Log=1`): activa/desactiva el registro de qué cuerpos examina la acción de cargar y por qué los descarta.
 - **F7** (solo con `Log=1`, en el anfitrión): activa/desactiva la anotación de los objetos de colisión que el motor revisa junto a los jugadores.
 - **F8** (solo con `Log=1`, en el anfitrión): activa/desactiva la vigilancia por hardware de la posición (Z) de los jugadores; al desactivar, vuelca en el registro qué código la escribió.
 
