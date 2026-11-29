@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp79"
+#define COOP_VERSION "1.3-exp80"
 static int g_objFrames, g_objRetried;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1476,6 +1476,19 @@ static int is_coop_wall(BYTE *o)
  * El "nodo" de un personaje es su objeto de colision dinamico (posicion en +8, banderas en +0x54). */
 static void *g_carryDir[8];
 static BYTE *g_carryColl[8], *g_carrySeen[8], *g_carryBody[8];
+/* exp80: la prueba de solapamiento del movimiento (0x6302f0) solo ignora objetos con el bit 0x20
+ * (sin colision) o 0x80 (muerto). El herido vivo no tiene ninguno cuando corre la fisica (el juego le
+ * quita el 0x20 que le pone el mod), y el portador queda "dentro" de el sin poder moverse. Se le
+ * vuelve a poner justo antes del paso de fisica y antes de mover al portador. */
+static volatile LONG g_bodyLost;
+static void carry_nocoll(void)
+{
+    int c;
+    for (c = 0; c < 8; c++) {
+        BYTE *bn = g_carryColl[c];
+        if (bn && !IsBadWritePtr(bn + 0x54, 4) && !(*(DWORD *)(bn + 0x54) & 0x20)) { *(DWORD *)(bn + 0x54) |= 0x20; g_bodyLost++; }
+    }
+}
 typedef void *(__fastcall *PFN_PHYSGET)(void *, void *, int);
 static int __cdecl wall_cb(int idx)
 {
@@ -1527,7 +1540,8 @@ static int __cdecl hkColl(void *body)
 {
     int r, car = body && body == (void *)g_wpCarN;
     float p0[3], d0[3];
-    if (car) { g_phMovesC++; memcpy(p0, (BYTE *)body + 8, 12); memcpy(d0, (BYTE *)body + 0x7c, 12); }
+    DWORD f0 = 0;
+    if (car) { carry_nocoll(); g_phMovesC++; memcpy(p0, (BYTE *)body + 8, 12); memcpy(d0, (BYTE *)body + 0x7c, 12); f0 = *(DWORD *)((BYTE *)body + 0x54); }
     r = oColl(body);
     if (car && g_log) {
         /* exp79: el portador pide moverse (desplazamiento +0x7c) pero la posicion no cambia: anotar
@@ -1539,7 +1553,7 @@ static int __cdecl hkColl(void *body)
             int i, n = *(int *)0x819490, ns = *(int *)0x819494;
             last = GetTickCount(); lines++;
             logf_("bloqueado: portador nodo %p en (%.2f, %.2f, %.2f) desplazamiento (%.4f, %.4f, %.4f) banderas %08lx -> %08lx, %d dinamicos, %d estaticos, devuelve %d",
-                  b, p0[0], p0[1], p0[2], d0[0], d0[1], d0[2], *(DWORD *)(b + 0x54), *(DWORD *)(b + 0x54), n, ns, r);
+                  b, p0[0], p0[1], p0[2], d0[0], d0[1], d0[2], f0, *(DWORD *)(b + 0x54), n, ns, r);
             if (n > 16) n = 16;
             for (i = 0; i < n; i++) {
                 BYTE *o = *(BYTE **)(0x819060 + i * 4);
@@ -1666,6 +1680,7 @@ static DWORD g_phStepOr, g_phStepAnd = 0xffffffff, g_phIntOr, g_phIntAnd = 0xfff
 static void __cdecl hkPhStep(void)
 {
     BYTE *n = g_wpCarN;
+    carry_nocoll();
     if (n && !IsBadReadPtr(n + 0x54, 4)) { DWORD f = *(DWORD *)(n + 0x54); g_phSteps++; g_phStepOr |= f; g_phStepAnd &= f; }
     oPhStep();
 }
@@ -1757,7 +1772,7 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
             DWORD now = GetTickCount();
             if (now - last >= 500 && lines < 3000) {
                 last = now; lines++;
-                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx | nodo-vel portador (%.2f, %.2f, %.2f) | fisica: pasos %ld (banderas or %05lx and %05lx) integrar %ld (or %05lx and %05lx) mover %ld reposo %ld otro %ld [muestra v(%.2f %.2f %.2f | %.2f %.2f %.2f) n(%.2f %.2f %.2f) +50 %08lx band %05lx dt %.4f -> v(%.2f %.2f %.2f)]",
+                logf_("cargar: estado %ld t=%.2f | portador %p en (%.2f, %.2f, %.2f) vel (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx | cuerpo %p en (%.2f, %.2f, %.2f) control %lx anim %lx col %08lx cargado-por %lx | nodo-vel portador (%.2f, %.2f, %.2f) | fisica: pasos %ld (banderas or %05lx and %05lx) integrar %ld (or %05lx and %05lx) mover %ld reposo %ld otro %ld cuerpo-sin-0x20 %ld [muestra v(%.2f %.2f %.2f | %.2f %.2f %.2f) n(%.2f %.2f %.2f) +50 %08lx band %05lx dt %.4f -> v(%.2f %.2f %.2f)]",
                       st, *(float *)(b + 0x20), car,
                       cn ? *(float *)(cn + 8) : 0.f, cn ? *(float *)(cn + 0xc) : 0.f, cn ? *(float *)(cn + 0x10) : 0.f,
                       car ? *(float *)(car + 0x194) : 0.f, car ? *(float *)(car + 0x198) : 0.f, car ? *(float *)(car + 0x19c) : 0.f,
@@ -1766,10 +1781,10 @@ static void __fastcall hkCorpseUpd(void *d, void *unused)
                       body ? *(long *)(body + 0x128) : 0, body ? *(long *)(body + 0x124) : 0, bn ? *(long *)(bn + 0x54) : 0,
                       body ? *(long *)(body + 0x188) : 0,
                       cn ? *(float *)(cn + 0x58) : 0.f, cn ? *(float *)(cn + 0x5c) : 0.f, cn ? *(float *)(cn + 0x60) : 0.f,
-                      g_phSteps, g_phStepOr, g_phStepAnd, g_phInts, g_phIntOr, g_phIntAnd, g_phMoves, g_phRest, g_phOther,
+                      g_phSteps, g_phStepOr, g_phStepAnd, g_phInts, g_phIntOr, g_phIntAnd, g_phMoves, g_phRest, g_phOther, g_bodyLost,
                       g_phSmp[0], g_phSmp[1], g_phSmp[2], g_phSmp[3], g_phSmp[4], g_phSmp[5], g_phSmp[6], g_phSmp[7], g_phSmp[8],
                       *(DWORD *)(g_phSmp + 9), *(DWORD *)(g_phSmp + 10), g_phSmp[11], g_phSmp[12], g_phSmp[13], g_phSmp[14]);
-                g_phSteps = g_phInts = g_phMoves = g_phRest = g_phOther = 0; memset(g_phSmp, 0, sizeof g_phSmp); g_phStepOr = g_phIntOr = 0; g_phStepAnd = g_phIntAnd = 0xffffffff;
+                g_phSteps = g_phInts = g_phMoves = g_phRest = g_phOther = g_bodyLost = 0; memset(g_phSmp, 0, sizeof g_phSmp); g_phStepOr = g_phIntOr = 0; g_phStepAnd = g_phIntAnd = 0xffffffff;
             }
         }
     }
@@ -2043,11 +2058,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     oNpcRoot = (PFN_NPCROOT)detour(0x552550, (void *)hkNpcRoot, 6, eNr);
                     patch_call_to(0x5525a9, 0x60d650, (void *)npc_isnet);
                 }
-                if (g_log) {
+                {
                     static const BYTE eSt[] = {0xa1, 0x98, 0x94, 0x81, 0x00};
                     static const BYTE eIn[] = {0xa0, 0x3c, 0x95, 0x81, 0x00};
                     oPhStep = (PFN_PHSTEP)detour(0x634af0, (void *)hkPhStep, 5, eSt);
-                    oPhInt = (PFN_PHINT)detour(0x634660, (void *)hkPhInt, 5, eIn);
+                    if (g_log) oPhInt = (PFN_PHINT)detour(0x634660, (void *)hkPhInt, 5, eIn);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 {
