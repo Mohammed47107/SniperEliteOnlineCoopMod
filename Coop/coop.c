@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp113"
+#define COOP_VERSION "1.3-exp118"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -52,6 +52,7 @@ static int  g_online = 0;
 static int  g_onlineMission = -1;
 static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
 static int  g_itemRespawnPct = 50;   /* [Online] TiempoReaparicion (% del tiempo del multijugador) */
+static void msghide_parse(const char *v);   /* [Online] AvisosOcultos */
 static int  g_onlineRules = 4;
 /* [HUD] CamuflajeTextoY: altura del texto del % de camuflaje dentro de su recuadro (0x502d7f
  * multiplica la altura del recuadro por 0x7096dc = 0,67). Con arreglos de pantalla ancha el texto
@@ -227,7 +228,8 @@ static void write_default_ini(void)
         "Activado=0\n"
         "Nivel=level01a      ; mision a jugar (level01a, level01b, level02a, ...)\n"
         "ReaparicionObjetos=1 ; 1 = los objetos del mapa (municion, botiquines...) reaparecen al rato de recogerlos, como en el multijugador\n"
-        "TiempoReaparicion=50 ; tiempo hasta que reaparecen, en % del tiempo del multijugador (100 = el original)\n"
+        "TiempoReaparicion=50 ; tiempo hasta que reaparecen, en %% del tiempo del multijugador (100 = el original)\n"
+        "AvisosOcultos=58-62,68-7a ; avisos del multijugador que no se muestran (tipos en hex): bonificaciones y bajas\n"
         "\n[Miras]\n"
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
@@ -285,6 +287,11 @@ static void load_config(void)
     hud_parse_elems();
     g_itemRespawn = GetPrivateProfileIntA("Online", "ReaparicionObjetos", 1, g_ini);
     g_itemRespawnPct = GetPrivateProfileIntA("Online", "TiempoReaparicion", 50, g_ini);
+    {
+        char v[256];
+        GetPrivateProfileStringA("Online", "AvisosOcultos", "58-62,68-7a", v, sizeof v, g_ini);
+        msghide_parse(v);
+    }
     if (g_itemRespawnPct < 1 || g_itemRespawnPct > 1000) g_itemRespawnPct = 50;
     for (i = 0; g_p2Actions[i].key; i++) {
         ini_str("Jugador2", g_p2Actions[i].key, g_p2Actions[i].def, v, sizeof v);
@@ -2355,6 +2362,43 @@ static char __fastcall hkWheelUpd(BYTE *e, void *unused)
     *(float *)(e + 0x38) += c;
     return r;
 }
+/* exp118: avisos del multijugador. Todos los mensajes de consola llegan al HUD por 0x5633c0
+ * (thiscall, msg; clases 0x8023/0x8024/0x8051, datos en msg+0x18: +0 tipo, 0..0x88). Segun el tipo
+ * muestra un texto y en algunos para la musica (0x426880) para tocar un sonido corto. Tipos 0x58-0x62:
+ * bonificaciones ("Silent Kill!", "Long Range Head Shot!"...); 0x68-0x7a: bajas ("%s killed %s"...).
+ * En coop en red se descartan los tipos de [Online] AvisosOcultos. */
+static BYTE g_msgHide[0x100];
+typedef void (__fastcall *PFN_CONMSG)(void *, void *, BYTE *);
+static PFN_CONMSG oConMsg;
+static void msghide_parse(const char *v)
+{
+    memset(g_msgHide, 0, sizeof g_msgHide);
+    while (*v) {
+        char *e;
+        unsigned long a = strtoul(v, &e, 16), b = a;
+        if (e == v) { v++; continue; }
+        v = e;
+        if (*v == '-') { b = strtoul(v + 1, &e, 16); v = e; }
+        for (; a <= b && a < 0x100; a++) g_msgHide[a] = 1;
+    }
+}
+static void __fastcall hkConMsg(void *hud, void *unused, BYTE *msg)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && msg && !IsBadReadPtr(msg, 0x1c)) {
+        WORD cls = *(WORD *)(msg + 0x10);
+        BYTE *d = *(BYTE **)(msg + 0x18);
+        if ((cls == 0x8023 || cls == 0x8024 || cls == 0x8051) && d && !IsBadReadPtr(d, 8)) {
+            WORD t = *(WORD *)d;
+            int hide = t < 0x100 && g_msgHide[t];
+            if (g_log) {
+                static int n;
+                if (n < 300) { n++; logf_("aviso de consola: clase %04x tipo %02x dato %08lx%s", cls, t, *(DWORD *)(d + 4), hide ? " (oculto)" : ""); }
+            }
+            if (hide) return;
+        }
+    }
+    oConMsg(hud, unused, msg);
+}
 typedef void (__fastcall *PFN_HUDLAY)(BYTE *, void *);
 static PFN_HUDLAY oHudLay;
 static void __fastcall hkHudLay(BYTE *e, void *unused)
@@ -2747,6 +2791,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     oOver = (PFN_OVER)detour(0x617ad0, (void *)hkOver, 6, eO);
                 }
                 oSpec = (PFN_SPEC)detour(0x566a00, (void *)hkSpec, 5, eSp);
+                {
+                    static const BYTE eCm[] = {0x81, 0xec, 0xd4, 0x01, 0x00, 0x00};
+                    oConMsg = (PFN_CONMSG)detour(0x5633c0, (void *)hkConMsg, 6, eCm);
+                    logf_("avisos del multijugador: filtro %s", oConMsg ? "OK" : "FALLO");
+                }
                 {
                     static const BYTE eAs[] = {0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xe0, 0x02, 0x00, 0x00};
                     oAState = (PFN_ASTATE)detour(0x56e0b0, (void *)hkAState, 9, eAs);
