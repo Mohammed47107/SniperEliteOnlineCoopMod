@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp100"
+#define COOP_VERSION "1.3-exp113"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -53,6 +53,59 @@ static int  g_onlineMission = -1;
 static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
 static int  g_itemRespawnPct = 50;   /* [Online] TiempoReaparicion (% del tiempo del multijugador) */
 static int  g_onlineRules = 4;
+/* [HUD] CamuflajeTextoY: altura del texto del % de camuflaje dentro de su recuadro (0x502d7f
+ * multiplica la altura del recuadro por 0x7096dc = 0,67). Con arreglos de pantalla ancha el texto
+ * puede quedar tapado: subiendo el valor baja el texto. Se relee del ini cada 2 s. */
+static float g_camoTextY = 0.67f, g_camoTextX = 1.4f;   /* X: 0x502d42 usa 0x6fb2e8 = 1,4 (compartida) */
+/* [HUD] BrujulaX/Y y ArmaX/Y: desplazamiento (en fraccion de pantalla) de los grupos del HUD de abajo a
+ * la izquierda (brujula, camuflaje, contadores) y de abajo a la derecha (arma y municion). */
+static float g_hudOff[4];
+/* [HUD] TextoEscalaX: los textos (elementos sin tamano) se desplazan en unidades de pantalla completa,
+ * los dibujos en las de la vista del HUD; con arreglos de pantalla ancha 16:9 hay que poner 0.75 para
+ * que se muevan juntos. [HUD] Elementos: ajustes por elemento, "vtabla:dx:dy,..." (vtabla en hex, sin
+ * 0x), que se suman a los del grupo; un dy grande lo saca de la pantalla (ocultar). */
+static void ini_str(const char *sec, const char *key, const char *def, char *out, int n);
+static float g_hudTextScale = 1.f;
+/* exp110: los ajustes del HUD se leen de [HUDOnline] en el coop en red y de [HUD] en lo demas
+ * (campana): el juego coloca el HUD distinto en cada caso */
+static const char *g_hudSec = "HUD";
+/* [HUD] MinimapaCampana: el constructor del HUD (0x50e02f) solo crea el contenedor con el minimapa
+ * (0x50c390: brujula de objetivos 0x5095e0 + iconos del radar 0x5087b0 + minimapa 0x50b500) si la
+ * partida es en red; con 1 tambien en la campana. */
+static int g_minimapSP;
+static char __cdecl minimap_isnet(void)
+{
+    char r = ((char (__cdecl *)(void))0x60d650)();
+    return r || g_minimapSP;
+}
+static struct { DWORD vt, pvt; float dx, dy; } g_hudElem[16], g_hudSub[16];   /* pvt: vtabla del padre (0 = cualquiera) */
+static int g_hudElemN, g_hudSubN;
+/* [HUD] Subelementos: igual, para elementos que no cuelgan de la raiz (p. ej. los iconos del
+ * minimapa: 70a160, 70a19c, 70a1d8, 70a214); el desplazamiento va en unidades del padre */
+static int hud_parse_list(const char *key, void *out);
+static void hud_parse_elems(void)
+{
+    g_hudElemN = hud_parse_list("Elementos", g_hudElem);
+    g_hudSubN = hud_parse_list("Subelementos", g_hudSub);
+}
+static int hud_parse_list(const char *key, void *outv)
+{
+    struct { DWORD vt, pvt; float dx, dy; } *out = outv;
+    char v[512], *p;
+    int n = 0;
+    ini_str(g_hudSec, key, "", v, sizeof v);
+    for (p = v; *p && n < 16; ) {
+        DWORD vt = strtoul(p, &p, 16), pvt = 0;
+        float dx = 0.f, dy = 0.f;
+        if (*p == '@') pvt = strtoul(p + 1, &p, 16);
+        if (*p == ':') dx = (float)strtod(p + 1, &p);
+        if (*p == ':') dy = (float)strtod(p + 1, &p);
+        if (vt) { out[n].vt = vt; out[n].pvt = pvt; out[n].dx = dx; out[n].dy = dy; n++; }
+        while (*p && *p != ',') p++;
+        if (*p == ',') p++;
+    }
+    return n;
+}
 static int  g_onlineCampaignLogic = 0;    /* [Online] LogicaCampana */            /* [Online] Reglas: 4 = coop en red, 8 = reglas de Deathmatch */         /* [Online] Mision: indice de mision de campana (-1 = no tocar) */                 /* [Online] Activado: Deathmatch en red -> coop en red (modo 4) */
 static char g_onlineLevel[32] = "level01a";   /* camara Y, camara X, mover Y, mover X (indices del motor) */
 
@@ -179,7 +232,19 @@ static void write_default_ini(void)
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
         "Proporcion=0.51     ; si el visor se ve mas alto que ancho, subelo; si se ve mas ancho, bajalo\n"
-        "FilasAtlas=128      ; no tocar\n\n"
+        "FilasAtlas=128      ; no tocar\n"
+        "\n[HUD]\n"
+        "CamuflajeTextoY=0.67 ; altura del texto del %% de camuflaje junto a la brujula (mas alto = mas abajo; util con arreglos de pantalla ancha)\n"
+        "CamuflajeTextoX=1.4  ; posicion horizontal de ese texto (mas alto = mas a la derecha)\n"
+        "; desplazamiento de los grupos del HUD, en fraccion de pantalla (X negativo = izquierda, Y positivo = abajo)\n"
+        "BrujulaX=0\nBrujulaY=0\nArmaX=0\nArmaY=0\n"
+        "TextoEscalaX=1      ; con arreglos de pantalla ancha 16:9, 0.75 (para que los textos se muevan junto con los dibujos)\n"
+        "Elementos=          ; ajustes por elemento: vtabla:dx:dy separados por comas (709f28 = contador 0(0), 709f6c = icono de balas, 70a060 = municion)\n"
+        "Subelementos=       ; igual para elementos internos (iconos del minimapa: 70a160, 70a19c, 70a1d8, 70a214)\n"
+        "MinimapaCampana=0   ; 1 = minimapa tambien en la campana (como en el multijugador)\n\n"
+        "[HUDOnline]\n"
+        "; los mismos ajustes de [HUD] (menos MinimapaCampana), usados en el coop online\n"
+        "CamuflajeTextoY=0.67\nCamuflajeTextoX=1.4\nBrujulaX=0\nBrujulaY=0\nArmaX=0\nArmaY=0\nTextoEscalaX=1\nElementos=\nSubelementos=\n\n"
         "[Avanzado]\n"
         "; Ejes analogicos del joystick para el jugador 2 (indices del motor)\n"
         "CamaraY=25\nCamaraX=24\nMoverY=4\nMoverX=3\n");
@@ -211,6 +276,13 @@ static void load_config(void)
     g_onlineMission = GetPrivateProfileIntA("Online", "Mision", -1, g_ini);
     g_onlineRules = GetPrivateProfileIntA("Online", "Reglas", 4, g_ini);
     g_onlineCampaignLogic = GetPrivateProfileIntA("Online", "LogicaCampana", 0, g_ini);
+    g_camoTextY = ini_float("HUD", "CamuflajeTextoY", 0.67f);
+    g_camoTextX = ini_float("HUD", "CamuflajeTextoX", 1.4f);
+    g_hudOff[0] = ini_float("HUD", "BrujulaX", 0.f); g_hudOff[1] = ini_float("HUD", "BrujulaY", 0.f);
+    g_hudOff[2] = ini_float("HUD", "ArmaX", 0.f);    g_hudOff[3] = ini_float("HUD", "ArmaY", 0.f);
+    g_hudTextScale = ini_float("HUD", "TextoEscalaX", 1.f);
+    g_minimapSP = GetPrivateProfileIntA("HUD", "MinimapaCampana", 0, g_ini);
+    hud_parse_elems();
     g_itemRespawn = GetPrivateProfileIntA("Online", "ReaparicionObjetos", 1, g_ini);
     g_itemRespawnPct = GetPrivateProfileIntA("Online", "TiempoReaparicion", 50, g_ini);
     if (g_itemRespawnPct < 1 || g_itemRespawnPct > 1000) g_itemRespawnPct = 50;
@@ -2252,6 +2324,109 @@ static void *__fastcall hkFindBody(void *mgr, void *unused, float *dist)
     return r;
 }
 
+/* exp104: 0x5020c0 (vtabla +0x28 de los elementos del HUD) calcula la posicion en pantalla de un
+ * elemento (+0x28.. y +0x38..) a partir de la del padre (+4) y de la propia, relativa al padre
+ * (+0x18 x, +0x1c y, +0x20 ancho, +0x24 alto), y luego la de sus hijos (+8, cuantos +0xc). A los hijos
+ * directos de la raiz se les suma el desplazamiento de [HUD] segun donde esten: abajo a la izquierda
+ * (brujula) o abajo a la derecha (arma). */
+/* exp113: el icono central de la rueda de objetos (vtabla 0x709f6c) dibuja la cantidad como texto en
+ * x = su posicion en pantalla + su ancho (0x5081cc, +0x38/+0x40), pero los textos van en unidades de
+ * pantalla completa: con pantalla ancha, al desplazar el icono el numero se va un 33 % mas lejos. Mientras
+ * corre su +0x20 (0x508080) se le resta a +0x38 el excedente: desplazamiento * (1 - TextoEscalaX). */
+static struct { BYTE *e; float dx; } g_wheelDx[8];
+static void hud_wheel_dx(BYTE *e, float dx)
+{
+    int i;
+    for (i = 0; i < 8 && g_wheelDx[i].e && g_wheelDx[i].e != e; i++) ;
+    if (i < 8) { g_wheelDx[i].e = e; g_wheelDx[i].dx = dx; }
+}
+typedef char (__fastcall *PFN_WHEELUPD)(BYTE *, void *);
+static PFN_WHEELUPD oWheelUpd;
+static char __fastcall hkWheelUpd(BYTE *e, void *unused)
+{
+    float c = 0.f;
+    char r;
+    int i;
+    for (i = 0; i < 8 && g_wheelDx[i].e; i++)
+        if (g_wheelDx[i].e == e) { c = g_wheelDx[i].dx * (1.f - g_hudTextScale); break; }
+    if (c == 0.f) return oWheelUpd(e, unused);
+    *(float *)(e + 0x38) -= c;
+    r = oWheelUpd(e, unused);
+    *(float *)(e + 0x38) += c;
+    return r;
+}
+typedef void (__fastcall *PFN_HUDLAY)(BYTE *, void *);
+static PFN_HUDLAY oHudLay;
+static void __fastcall hkHudLay(BYTE *e, void *unused)
+{
+    BYTE *par = *(BYTE **)(e + 4);
+    float *l = (float *)(e + 0x18), dx = 0.f, dy = 0.f, cx, cy;
+    int g = 0;
+    if (par && !*(BYTE **)(par + 4)) {
+        cx = l[0] + l[2] * 0.5f; cy = l[1] + l[3] * 0.5f;
+        /* el monitor de pulsaciones (0x70989c) va con la mira, no con el arma */
+        if (cy > 0.6f && cy < 1.2f && *(DWORD *)e != 0x70989c) {
+            if (cx < 0.45f) { g = 1; dx = g_hudOff[0]; dy = g_hudOff[1]; }
+            else if (cx > 0.55f && cx < 1.2f) { g = 2; dx = g_hudOff[2]; dy = g_hudOff[3]; }
+        }
+        if (g_log) {
+            static void *seen[160];
+            int i;
+            for (i = 0; i < 160 && seen[i] && seen[i] != e; i++) ;
+            if (i < 160 && !seen[i]) {
+                seen[i] = e;
+                logf_("HUD: elemento %p vtabla %08lx en (%.3f, %.3f) tamano (%.3f, %.3f) -> %s", e, *(DWORD *)e,
+                      l[0], l[1], l[2], l[3], g == 1 ? "grupo brujula" : g == 2 ? "grupo arma" : "-");
+            }
+        }
+    }
+    /* exp107: registro de los elementos que no son hijos directos de la raiz (minimapa y sus iconos) */
+    if (g_log && par && *(BYTE **)(par + 4)) {
+        static void *seen2[300];
+        static int n2;
+        int i;
+        for (i = 0; i < n2 && seen2[i] != e; i++) ;
+        if (i == n2 && n2 < 300) {
+            seen2[n2++] = e;
+            logf_("HUD: subelemento %p vtabla %08lx padre %p (vtabla %08lx) en (%.3f, %.3f) tamano (%.3f, %.3f)", e, *(DWORD *)e,
+                  par, *(DWORD *)par, l[0], l[1], l[2], l[3]);
+        }
+    }
+    if (par && !*(BYTE **)(par + 4)) {
+        int k;
+        for (k = 0; k < g_hudElemN; k++)
+            if (g_hudElem[k].vt == *(DWORD *)e) { dx += g_hudElem[k].dx; dy += g_hudElem[k].dy; }
+        if (l[2] == 0.f && l[3] == 0.f) dx *= g_hudTextScale;
+        if (*(DWORD *)e == 0x709f6c) hud_wheel_dx(e, dx);
+    }
+    if (par && *(BYTE **)(par + 4)) {
+        int k;
+        for (k = 0; k < g_hudSubN; k++)
+            if (g_hudSub[k].vt == *(DWORD *)e && (!g_hudSub[k].pvt || g_hudSub[k].pvt == *(DWORD *)par)) { dx += g_hudSub[k].dx; dy += g_hudSub[k].dy; }
+    }
+    if (dx == 0.f && dy == 0.f) oHudLay(e, unused);
+    else {
+        l[0] += dx; l[1] += dy;
+        oHudLay(e, unused);
+        l[0] -= dx; l[1] -= dy;
+    }
+    /* exp112: posicion final de los textos 0x709ee0 que no son de la lista de objetos recogidos
+     * (buscando el numero de la rueda de objetos) */
+    if (g_log && *(DWORD *)e == 0x709ee0 && par && *(DWORD *)par != 0x709a5c) {
+        static struct { void *e; float x, y; } last[8];
+        static int nl, logs;
+        float ax = *(float *)(e + 0x38), ay = *(float *)(e + 0x3c);
+        int i;
+        for (i = 0; i < nl && last[i].e != e; i++) ;
+        if (i == nl && nl < 8) { last[i].e = e; last[i].x = last[i].y = -99.f; nl++; }
+        if (i < nl && (last[i].x != ax || last[i].y != ay) && logs < 200) {
+            last[i].x = ax; last[i].y = ay; logs++;
+            logf_("HUD: texto %p (padre vtabla %08lx, visible %d) en pantalla (%.3f, %.3f), relativo (%.3f, %.3f)",
+                  e, *(DWORD *)par, e[0x14], ax, ay, l[0], l[1]);
+        }
+    }
+}
+
 static DWORD WINAPI key_thread(LPVOID p)
 {
     int was = 0;
@@ -2267,6 +2442,34 @@ static DWORD WINAPI key_thread(LPVOID p)
             logf_("coop %s con la tecla (se aplica en la siguiente mision)", g_enabledNow ? "ACTIVADO" : "DESACTIVADO");
         }
         was = down;
+        {   /* [HUD] CamuflajeTextoY se puede ajustar con el juego abierto */
+            static DWORD lastHud;
+            if (GetTickCount() - lastHud > 500) {
+                float v;
+                {
+                    const char *sec = *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET ? "HUDOnline" : "HUD";
+                    if (sec != g_hudSec) { g_hudSec = sec; logf_("HUD: ajustes de [%s]", sec); }
+                }
+                v = ini_float(g_hudSec, "CamuflajeTextoY", 0.67f);
+                lastHud = GetTickCount();
+                if (v > -5.f && v < 5.f && v != g_camoTextY) { g_camoTextY = v; logf_("HUD: texto del camuflaje a %.2f", v); }
+                v = ini_float(g_hudSec, "CamuflajeTextoX", 1.4f);
+                if (v > -5.f && v < 5.f && v != g_camoTextX) { g_camoTextX = v; logf_("HUD: texto del camuflaje X a %.2f", v); }
+                {
+                    static const char *k[4] = {"BrujulaX", "BrujulaY", "ArmaX", "ArmaY"};
+                    int q;
+                    for (q = 0; q < 4; q++) {
+                        float o = ini_float(g_hudSec, k[q], 0.f);
+                        if (o > -1.f && o < 1.f && o != g_hudOff[q]) { g_hudOff[q] = o; logf_("HUD: %s = %.3f", k[q], o); }
+                    }
+                    {
+                        float t = ini_float(g_hudSec, "TextoEscalaX", 1.f);
+                        if (t > 0.1f && t < 3.f && t != g_hudTextScale) { g_hudTextScale = t; logf_("HUD: TextoEscalaX = %.3f", t); }
+                    }
+                    hud_parse_elems();
+                }
+            }
+        }
         /* diagnostico del fin de mision (coop en red): banderas del sistema de mision
          * (0x7ae2e0 fallida, e1 cumplida, e2 fin por red, e3 salir, e4, e5, e6; 0x7ae2e8 espera),
          * fin pedido por el servidor (0x804a20) y estado de ronda del servidor (0x804ac0) */
@@ -2472,6 +2675,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         /* exp99: flechas de los jugadores en el mapa de la Inteligencia (0x4ad4c0 recorre
                          * los jugadores de 0x75a390; en red no dibuja ninguno) */
                         0x4ad4da,
+                        /* exp101: indicador de camuflaje junto a la brujula (0x502cc0: nivel +0x1cc del
+                         * personaje -> 0/25/50/75 %); en red no se muestra (en su lugar va el icono del bando) */
+                        0x502ce6,
+                        /* exp102: monitor de pulsaciones (0x504890): en red se pone junto a la brujula y queda
+                         * siempre visible (tapa el camuflaje); en campana solo sale al usar la mira */
+                        0x504894, 0x5048a2,
                     };
                     int k;
                     for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
@@ -2611,6 +2820,38 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     }
                 }
             }
+        }
+        {   /* texto del % de camuflaje: la altura sale de g_camoTextY en vez de 0x7096dc */
+            BYTE *q = (BYTE *)0x502d7f;
+            DWORD old;
+            if (!IsBadReadPtr(q, 6) && q[0] == 0xd8 && q[1] == 0x0d && *(DWORD *)(q + 2) == 0x7096dc) {
+                VirtualProtect(q, 6, PAGE_EXECUTE_READWRITE, &old);
+                *(DWORD *)(q + 2) = (DWORD)&g_camoTextY;
+                VirtualProtect(q, 6, old, &old);
+                logf_("HUD: texto del camuflaje a %.2f", g_camoTextY);
+            }
+            q = (BYTE *)0x502d42;
+            if (!IsBadReadPtr(q, 6) && q[0] == 0xd8 && q[1] == 0x0d && *(DWORD *)(q + 2) == 0x6fb2e8) {
+                VirtualProtect(q, 6, PAGE_EXECUTE_READWRITE, &old);
+                *(DWORD *)(q + 2) = (DWORD)&g_camoTextX;
+                VirtualProtect(q, 6, old, &old);
+            }
+        }
+        {
+            static const BYTE eH[] = {0x83, 0xec, 0x0c, 0x56, 0x8b, 0xf1};
+            oHudLay = (PFN_HUDLAY)detour(0x5020c0, (void *)hkHudLay, 6, eH);
+            patch_call_to(0x50e02f, 0x60d650, (void *)minimap_isnet);
+            {
+                void **vt = (void **)0x709f6c;
+                DWORD old;
+                if (vt[8] == (void *)0x508080) {
+                    oWheelUpd = (PFN_WHEELUPD)vt[8];
+                    VirtualProtect(&vt[8], 4, PAGE_READWRITE, &old);
+                    vt[8] = (void *)hkWheelUpd;
+                    VirtualProtect(&vt[8], 4, old, &old);
+                }
+            }
+            logf_("HUD: desplazamientos brujula (%.3f, %.3f) arma (%.3f, %.3f) %s", g_hudOff[0], g_hudOff[1], g_hudOff[2], g_hudOff[3], oHudLay ? "OK" : "FALLO");
         }
         CreateThread(NULL, 0, key_thread, NULL, 0, NULL);
         logf_("listo");

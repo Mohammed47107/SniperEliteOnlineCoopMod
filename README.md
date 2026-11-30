@@ -22,6 +22,8 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Los objetos del mapa (munición, botiquines...) reaparecen al rato de recogerlos, como en el multijugador.
 - Más de 2 jugadores (probado con 3 y 4).
 - Objetivos como en la campaña: la brújula apunta al objetivo activo, Tab abre el mapa de Inteligencia (objetivos, descripción y posición de los jugadores) y los objetivos cumplidos se marcan para todos.
+- HUD de la campaña en online: indicador de camuflaje (0-75 %), monitor de pulsaciones solo en la mira, números de la lista de objetos recogidos y de la rueda de objetos.
+- Minimapa también en la campaña (opcional) y HUD ajustable para pantalla ancha (ver más abajo).
 - Cargar cadáveres y heridos vivos al hombro y soltarlos (todavía con animaciones raras; el compañero de Karlshorst solo se suelta en la cinemática).
 
 Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
@@ -60,6 +62,30 @@ Teclas de prueba:
 - **F5** / **F7** / **F8** (solo con `Log=1`, en el anfitrión): herramientas de diagnóstico (comprobaciones de red y mensajes entre entidades, colisiones, posición; ver PENDIENTES-ONLINE.md).
 
 Para reportar un error, activa `Log=1` y adjunta `scripts\SniperElite.Coop.log` (y `SniperElite.Coop.2.log`, `.3.log`... si hay varias copias del juego en el mismo PC).
+
+## HUD y pantalla ancha
+
+En `SniperElite.Coop.ini`, la sección `[HUD]` se usa en la campaña y `[HUDOnline]` en el coop online (mismas claves). Se pueden editar con el juego abierto: se releen solas.
+
+- `BrujulaX/BrujulaY` y `ArmaX/ArmaY`: desplazan el grupo de abajo a la izquierda (brújula, camuflaje) y el de abajo a la derecha (arma, munición), en fracción de pantalla.
+- `TextoEscalaX`: con arreglos de pantalla ancha 16:9, `0.75`, para que los textos se muevan junto con los dibujos.
+- `CamuflajeTextoX/CamuflajeTextoY`: posición del texto del % de camuflaje.
+- `Elementos` / `Subelementos`: ajustes por elemento (`vtabla:dx:dy`, o `vtabla@vtablaPadre:dx:dy`); un `dy` grande oculta el elemento.
+- `MinimapaCampana=1` (solo en `[HUD]`): minimapa también en la campaña.
+
+Valores probados en 1920×1080 con un arreglo de pantalla ancha (en `[HUDOnline]`; en `[HUD]` lo mismo pero `ArmaY=0.06` y `709ac8:0:5` añadido a `Subelementos` para ocultar el icono de red):
+
+```ini
+CamuflajeTextoY=0.32
+CamuflajeTextoX=2.55
+BrujulaX=-0.22
+BrujulaY=0.019
+ArmaX=0.088
+ArmaY=0.135
+TextoEscalaX=0.75
+Elementos=709f28:0:5,709f6c:0.09:-0.02,70989c:0.092:0.053,709f9c:0:0.05,709a5c:0.042:0
+Subelementos=70a160:0.125:0,70a19c:0.125:0,70a1d8:0.125:0,70a214:0.125:0,709ee0@709a5c:1.1:0
+```
 
 ## Compilar
 
