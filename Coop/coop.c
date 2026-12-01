@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp120"
+#define COOP_VERSION "1.3-exp121"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -54,6 +54,7 @@ static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
 static int  g_itemRespawnPct = 50;   /* [Online] TiempoReaparicion (% del tiempo del multijugador) */
 static void msghide_parse(const char *v);   /* [Online] AvisosOcultos */
 static int  g_msgSound;   /* [Online] SonidoAvisos */
+static int  g_campMusic = 1;   /* [Online] MusicaCampana */
 static int  g_onlineRules = 4;
 /* [HUD] CamuflajeTextoY: altura del texto del % de camuflaje dentro de su recuadro (0x502d7f
  * multiplica la altura del recuadro por 0x7096dc = 0,67). Con arreglos de pantalla ancha el texto
@@ -230,6 +231,7 @@ static void write_default_ini(void)
         "Nivel=level01a      ; mision a jugar (level01a, level01b, level02a, ...)\n"
         "ReaparicionObjetos=1 ; 1 = los objetos del mapa (municion, botiquines...) reaparecen al rato de recogerlos, como en el multijugador\n"
         "TiempoReaparicion=50 ; tiempo hasta que reaparecen, en %% del tiempo del multijugador (100 = el original)\n"
+        "MusicaCampana=1     ; 1 = musica dinamica de la campana (ambiente, combate, siguiente tema); 0 = como en el multijugador (solo el tema inicial)\n"
         "SonidoAvisos=0      ; 1 = los avisos de bajas y bonificaciones cambian la musica como en el multijugador (0 = mudos, como en la campana)\n"
         "AvisosOcultos=      ; avisos que no se muestran (tipos en hex, p. ej. 58-62,68-7a: bonificaciones y bajas)\n"
         "\n[Miras]\n"
@@ -294,6 +296,7 @@ static void load_config(void)
         GetPrivateProfileStringA("Online", "AvisosOcultos", "", v, sizeof v, g_ini);
         msghide_parse(v);
         g_msgSound = GetPrivateProfileIntA("Online", "SonidoAvisos", 0, g_ini);
+        g_campMusic = GetPrivateProfileIntA("Online", "MusicaCampana", 1, g_ini);
     }
     if (g_itemRespawnPct < 1 || g_itemRespawnPct > 1000) g_itemRespawnPct = 50;
     for (i = 0; g_p2Actions[i].key; i++) {
@@ -2375,6 +2378,15 @@ static char __fastcall hkWheelUpd(BYTE *e, void *unused)
  * musica. En la campana no suena; en coop en red se le responde "no es en red" salvo con
  * [Online] SonidoAvisos=1. */
 static BYTE g_msgHide[0x100];
+/* exp121: musica. El gestor de musica dinamica (0x4a74c0: elige ambiente/combate y pone el siguiente
+ * tema) sale sin hacer nada si la partida es en red (0x4a74cb), igual que la intensidad (0x4a72c0,
+ * 0x4a72c3) y la tension (0x4a6fd0, 0x4a6fe8): en el multijugador solo suena el tema inicial y al
+ * acabarse queda en silencio, y nunca hay musica de combate. En coop en red se responde "no". */
+static char __cdecl music_isnet(void)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && g_campMusic) return 0;
+    return ((char (__cdecl *)(void))0x60d650)();
+}
 /* g_msgSound: declarada arriba */
 static char __cdecl msgsound_isnet(void)
 {
@@ -2815,6 +2827,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     oConMsg = (PFN_CONMSG)detour(0x5633c0, (void *)hkConMsg, 6, eCm);
                     logf_("avisos del multijugador: filtro %s", oConMsg ? "OK" : "FALLO");
                     patch_call_to(0x4ff660, 0x60d650, (void *)msgsound_isnet);
+                    patch_call_to(0x4a74cb, 0x60d650, (void *)music_isnet);
+                    patch_call_to(0x4a72c3, 0x60d650, (void *)music_isnet);
+                    patch_call_to(0x4a6fe8, 0x60d650, (void *)music_isnet);
                 }
                 {
                     static const BYTE eAs[] = {0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xe0, 0x02, 0x00, 0x00};
