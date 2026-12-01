@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp126"
+#define COOP_VERSION "1.3-exp127"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -778,22 +778,26 @@ static void msgsend_body(BYTE *m, int a, int b)
 /* exp125: intro del jugador 2. Al cargar el nivel el anfitrion manda la intro (cinematica, msg 0x20/0x21
  * al controlador del cliente, clase 2) justo cuando el jugador 2 pide entrar en la partida: le llega por
  * la red (0x454765) pero su controlador todavia no la atiende (0x45a120 no se llama) y se pierde. Se
- * guarda y se le vuelve a mandar desde el principio cuando empieza su partida (aviso 0x1e). */
+ * guarda y se le vuelve a mandar cuando empieza su partida (aviso 0x1e). exp127: no desde el principio
+ * sino desde el tiempo que lleva en el anfitrion (msg 0x21, datos +4 = tiempo de inicio). */
 static volatile int g_cutHit;
 static struct { DWORD dst, type; BYTE d[8]; DWORD t; } g_cutPend;
 static DWORD g_cutReplayAt;
 static void cut_replay(void)
 {
     BYTE *m, *d;
-    m = ((BYTE *(__cdecl *)(int, int, int, int))0x4531e0)(g_cutPend.type, 8, 0, 0);
+    float t0 = 0.f, t;
+    if (g_cutPend.type == 0x21) memcpy(&t0, g_cutPend.d + 4, 4);
+    t = t0 + (GetTickCount() - g_cutPend.t) / 1000.f;
+    m = ((BYTE *(__cdecl *)(int, int, int, int))0x4531e0)(0x21, 8, 0, 0);
     if (!m) return;
     d = ((BYTE *(__thiscall *)(void *))0x416370)(m);
-    if (d) { memcpy(d, g_cutPend.d, 8); if (g_cutPend.type == 0x21) *(float *)(d + 4) = 0.f; }
+    if (d) { memcpy(d, g_cutPend.d, 8); memcpy(d + 4, &t, 4); }
     *(DWORD *)m = 2;
     *(DWORD *)(m + 4) = g_cutPend.dst;
     g_cutHit = 0;
     oMsgSend(m, 1, 0);
-    logf_("intro: cinematica %d de %08lx reenviada al jugador local -> %s", *(WORD *)g_cutPend.d, g_cutPend.dst, g_cutHit ? "atendida" : "NO atendida");
+    logf_("intro: cinematica %d de %08lx reenviada al jugador local desde %.1f s -> %s", *(WORD *)g_cutPend.d, g_cutPend.dst, t, g_cutHit ? "atendida" : "NO atendida");
     g_cutPend.dst = 0;
 }
 static void __cdecl hkMsgSend(BYTE *m, int a, int b)
