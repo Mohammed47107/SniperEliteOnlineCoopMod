@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp119"
+#define COOP_VERSION "1.3-exp120"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2378,8 +2378,13 @@ static BYTE g_msgHide[0x100];
 /* g_msgSound: declarada arriba */
 static char __cdecl msgsound_isnet(void)
 {
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !g_msgSound) return 0;
-    return ((char (__cdecl *)(void))0x60d650)();
+    int coop = g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
+    char r = coop && !g_msgSound ? 0 : ((char (__cdecl *)(void))0x60d650)();
+    if (g_log) {
+        static int n;
+        if (n < 200) { n++; logf_("musica de aviso (0x4ff660): %s", r ? "suena" : "no suena"); }
+    }
+    return r;
 }
 typedef void (__fastcall *PFN_CONMSG)(void *, void *, BYTE *);
 static PFN_CONMSG oConMsg;
@@ -2397,15 +2402,16 @@ static void msghide_parse(const char *v)
 }
 static void __fastcall hkConMsg(void *hud, void *unused, BYTE *msg)
 {
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && msg && !IsBadReadPtr(msg, 0x1c)) {
+    if (msg && !IsBadReadPtr(msg, 0x1c)) {
+        int coop = g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
         WORD cls = *(WORD *)(msg + 0x10);
         BYTE *d = *(BYTE **)(msg + 0x18);
         if ((cls == 0x8023 || cls == 0x8024 || cls == 0x8051) && d && !IsBadReadPtr(d, 8)) {
             WORD t = *(WORD *)d;
-            int hide = t < 0x100 && g_msgHide[t];
+            int hide = coop && t < 0x100 && g_msgHide[t];
             if (g_log) {
                 static int n;
-                if (n < 300) { n++; logf_("aviso de consola: clase %04x tipo %02x dato %08lx%s", cls, t, *(DWORD *)(d + 4), hide ? " (oculto)" : ""); }
+                if (n < 300) { n++; logf_("aviso de consola (%s): clase %04x tipo %02x dato %08lx%s", coop ? "coop en red" : "local", cls, t, *(DWORD *)(d + 4), hide ? " (oculto)" : ""); }
             }
             if (hide) return;
         }
