@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp118"
+#define COOP_VERSION "1.3-exp119"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -53,6 +53,7 @@ static int  g_onlineMission = -1;
 static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
 static int  g_itemRespawnPct = 50;   /* [Online] TiempoReaparicion (% del tiempo del multijugador) */
 static void msghide_parse(const char *v);   /* [Online] AvisosOcultos */
+static int  g_msgSound;   /* [Online] SonidoAvisos */
 static int  g_onlineRules = 4;
 /* [HUD] CamuflajeTextoY: altura del texto del % de camuflaje dentro de su recuadro (0x502d7f
  * multiplica la altura del recuadro por 0x7096dc = 0,67). Con arreglos de pantalla ancha el texto
@@ -229,7 +230,8 @@ static void write_default_ini(void)
         "Nivel=level01a      ; mision a jugar (level01a, level01b, level02a, ...)\n"
         "ReaparicionObjetos=1 ; 1 = los objetos del mapa (municion, botiquines...) reaparecen al rato de recogerlos, como en el multijugador\n"
         "TiempoReaparicion=50 ; tiempo hasta que reaparecen, en %% del tiempo del multijugador (100 = el original)\n"
-        "AvisosOcultos=58-62,68-7a ; avisos del multijugador que no se muestran (tipos en hex): bonificaciones y bajas\n"
+        "SonidoAvisos=0      ; 1 = los avisos de bajas y bonificaciones cambian la musica como en el multijugador (0 = mudos, como en la campana)\n"
+        "AvisosOcultos=      ; avisos que no se muestran (tipos en hex, p. ej. 58-62,68-7a: bonificaciones y bajas)\n"
         "\n[Miras]\n"
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
@@ -289,8 +291,9 @@ static void load_config(void)
     g_itemRespawnPct = GetPrivateProfileIntA("Online", "TiempoReaparicion", 50, g_ini);
     {
         char v[256];
-        GetPrivateProfileStringA("Online", "AvisosOcultos", "58-62,68-7a", v, sizeof v, g_ini);
+        GetPrivateProfileStringA("Online", "AvisosOcultos", "", v, sizeof v, g_ini);
         msghide_parse(v);
+        g_msgSound = GetPrivateProfileIntA("Online", "SonidoAvisos", 0, g_ini);
     }
     if (g_itemRespawnPct < 1 || g_itemRespawnPct > 1000) g_itemRespawnPct = 50;
     for (i = 0; g_p2Actions[i].key; i++) {
@@ -2364,10 +2367,20 @@ static char __fastcall hkWheelUpd(BYTE *e, void *unused)
 }
 /* exp118: avisos del multijugador. Todos los mensajes de consola llegan al HUD por 0x5633c0
  * (thiscall, msg; clases 0x8023/0x8024/0x8051, datos en msg+0x18: +0 tipo, 0..0x88). Segun el tipo
- * muestra un texto y en algunos para la musica (0x426880) para tocar un sonido corto. Tipos 0x58-0x62:
- * bonificaciones ("Silent Kill!", "Long Range Head Shot!"...); 0x68-0x7a: bajas ("%s killed %s"...).
- * En coop en red se descartan los tipos de [Online] AvisosOcultos. */
+ * muestra un texto. Tipos 0x58-0x62: bonificaciones ("Silent Kill!", "Long Range Head Shot!"...);
+ * 0x68-0x7a: bajas ("%s killed %s"...). En coop en red se descartan los tipos de [Online]
+ * AvisosOcultos (vacio por defecto: en la campana estos avisos tambien se ven).
+ * exp119: el sonido no lo pone el HUD sino 0x4ff660(tipo), que solo en red (0x4ff660 -> 0x60d650)
+ * cambia la musica (0x426a20) por la pieza del aviso (tabla 0x708d00): por eso cada baja cortaba la
+ * musica. En la campana no suena; en coop en red se le responde "no es en red" salvo con
+ * [Online] SonidoAvisos=1. */
 static BYTE g_msgHide[0x100];
+/* g_msgSound: declarada arriba */
+static char __cdecl msgsound_isnet(void)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !g_msgSound) return 0;
+    return ((char (__cdecl *)(void))0x60d650)();
+}
 typedef void (__fastcall *PFN_CONMSG)(void *, void *, BYTE *);
 static PFN_CONMSG oConMsg;
 static void msghide_parse(const char *v)
@@ -2795,6 +2808,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     static const BYTE eCm[] = {0x81, 0xec, 0xd4, 0x01, 0x00, 0x00};
                     oConMsg = (PFN_CONMSG)detour(0x5633c0, (void *)hkConMsg, 6, eCm);
                     logf_("avisos del multijugador: filtro %s", oConMsg ? "OK" : "FALLO");
+                    patch_call_to(0x4ff660, 0x60d650, (void *)msgsound_isnet);
                 }
                 {
                     static const BYTE eAs[] = {0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xe0, 0x02, 0x00, 0x00};
