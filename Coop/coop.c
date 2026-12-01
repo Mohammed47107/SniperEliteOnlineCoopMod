@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp131"
+#define COOP_VERSION "1.3-exp132"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -581,10 +581,12 @@ static void __fastcall hkAState(void *self, void *unused, int st)
     static int busy;
     g_lastActor = self;
     note_player_actor(self);
-    if (st == 2 && before == 5 && g_intro.dst && g_intro.p2 && !g_intro.resent && GetTickCount() - g_intro.t < 120000 &&
+    /* exp132: la reaparicion no pasa por aqui; se usa el inicio de ronda (5 estando vivo, tras el Ready) + 4 s */
+    if (st == 5 && before == 2 && g_intro.dst && g_intro.p2 && !g_intro.resent && GetTickCount() - g_intro.t < 120000 &&
         g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
         g_intro.resent = 1;
-        g_intro.at = GetTickCount() + 1500;   /* exp131 */
+        g_intro.at = GetTickCount() + 4000;
+        logf_("intro: inicio de ronda con el otro jugador; se relanzara en 4 s");
     }
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !busy) {
         if (st == 1) st = 2;
@@ -2559,7 +2561,7 @@ static void __fastcall hkConMsg(void *hud, void *unused, BYTE *msg)
         if ((cls == 0x8023 || cls == 0x8024 || cls == 0x8051) && d && !IsBadReadPtr(d, 8)) {
             WORD t = *(WORD *)d;
             int hide = coop && t < 0x100 && g_msgHide[t];
-            if (coop && t == 0x1e && g_cutPend.dst) g_cutReplayAt = GetTickCount() + 4000;   /* respaldo: el anfitrion la relanza al aparecer */   /* exp125: empieza la partida */
+            if (coop && t == 0x1e && g_cutPend.dst) g_cutReplayAt = GetTickCount() + 9000;   /* respaldo: el anfitrion la relanza al aparecer */   /* exp125: empieza la partida */
             if (g_log) {
                 static int n;
                 if (n < 300) { n++; logf_("aviso de consola (%s): clase %04x tipo %02x dato %08lx%s", coop ? "coop en red" : "local", cls, t, *(DWORD *)(d + 4), hide ? " (oculto)" : ""); }
@@ -2603,8 +2605,8 @@ static char __fastcall hkCutMsg(BYTE *self, void *unused, BYTE *msg)
     if (msg && !IsBadReadPtr(msg, 0x1c) && *(WORD *)(msg + 0x10) == 0x21) {
         BYTE *d = *(BYTE **)(msg + 0x18), *c = self && !IsBadReadPtr(self + 0x5c, 4) ? *(BYTE **)(self + 0x5c) : NULL;
         if (d && !IsBadReadPtr(d, 8) && *(float *)(d + 4) > 0.5f && c && !IsBadReadPtr(c, 0x9c) && c[0x8c] && *(long *)(c + 0x38) != -1) {
-            ((void (__cdecl *)(long, float))0x428e80)(*(long *)(c + 0x38), *(float *)(c + 0x88));
-            logf_("intro: banda sonora %ld movida a %.2f s", *(long *)(c + 0x38), *(float *)(c + 0x88));
+            ((void (__cdecl *)(long, float))0x428e80)(*(long *)(c + 0x38), *(float *)(d + 4));   /* exp132: el reloj +0x88 aun no se actualizo */
+            logf_("intro: banda sonora %ld movida a %.2f s (reloj %.2f)", *(long *)(c + 0x38), *(float *)(d + 4), *(float *)(c + 0x88));
         }
         if (c) { g_cutWatch = c; }
     }
