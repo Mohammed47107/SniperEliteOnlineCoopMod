@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp130"
+#define COOP_VERSION "1.3-exp131"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -54,6 +54,7 @@ static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
 static int  g_itemRespawnPct = 50;   /* [Online] TiempoReaparicion (% del tiempo del multijugador) */
 static void msghide_parse(const char *v);   /* [Online] AvisosOcultos */
 static void intro_reset(void);
+static struct { DWORD dst; BYTE d[8]; DWORD t, at; int resent, p2; } g_intro;
 static int  g_msgSound;   /* [Online] SonidoAvisos */
 static int  g_campMusic = 1;   /* [Online] MusicaCampana */
 static int  g_onlineRules = 4;
@@ -580,6 +581,11 @@ static void __fastcall hkAState(void *self, void *unused, int st)
     static int busy;
     g_lastActor = self;
     note_player_actor(self);
+    if (st == 2 && before == 5 && g_intro.dst && g_intro.p2 && !g_intro.resent && GetTickCount() - g_intro.t < 120000 &&
+        g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        g_intro.resent = 1;
+        g_intro.at = GetTickCount() + 1500;   /* exp131 */
+    }
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && !busy) {
         if (st == 1) st = 2;
         /* al empezar la ronda el servidor manda a todos a "esperando reaparecer" (5); en coop un
@@ -786,7 +792,9 @@ static volatile int g_cutHit;
 /* exp130: intro sincronizada. El anfitrion guarda la primera cinematica que manda su controlador
  * (0x45a4d5) en el nivel; cuando aparece un jugador de otro cliente (0x619720 con id >= 1001) en los
  * primeros 2 minutos, se la vuelve a mandar a todos desde el principio (los dos la ven a la vez). */
-static struct { DWORD dst; BYTE d[8]; DWORD t; int resent; } g_intro;
+/* g_intro: declarada arriba */
+/* exp131: no al crear su personaje (aun no atiende cinematicas: la perdia otra vez) sino cuando, tras
+ * el inicio de ronda, los personajes vuelven a estar vivos (5 -> 2, 0x56e0b0), 1,5 s despues */
 static BYTE *g_cutWatch;   /* exp129: ultima cinematica con banda sonora (reloj en +0x88), para comparar los dos juegos */
 static DWORD g_cutWatchLog;
 static struct { DWORD dst, type; BYTE d[8]; DWORD t; } g_cutPend;
@@ -842,6 +850,10 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
         if (!IsBadReadPtr(g_cutWatch, 0x9c) && g_cutWatch[0x98])
             logf_("cinematica en curso [%lu ms]: reloj %.2f s", GetTickCount(), *(float *)(g_cutWatch + 0x88));
         else g_cutWatch = NULL;
+    }
+    if (coop && g_intro.at && (int)(GetTickCount() - g_intro.at) >= 0) {
+        g_intro.at = 0;
+        intro_resend();
     }
     if (coop && g_cutReplayAt && (int)(GetTickCount() - g_cutReplayAt) >= 0) {
         g_cutReplayAt = 0;
@@ -2574,11 +2586,7 @@ static char __cdecl hkClSpawn(DWORD id)
     }
     {
         char r = oClSpawn(id);
-        if (r && id >= 1001 && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && g_intro.dst && !g_intro.resent &&
-            GetTickCount() - g_intro.t < 120000) {
-            g_intro.resent = 1;
-            intro_resend();
-        }
+        if (r && id >= 1001) g_intro.p2 = 1;
         return r;
     }
 }
