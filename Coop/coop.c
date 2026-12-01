@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp129"
+#define COOP_VERSION "1.3-exp130"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -53,6 +53,7 @@ static int  g_onlineMission = -1;
 static int  g_itemRespawn = 1;   /* [Online] ReaparicionObjetos */
 static int  g_itemRespawnPct = 50;   /* [Online] TiempoReaparicion (% del tiempo del multijugador) */
 static void msghide_parse(const char *v);   /* [Online] AvisosOcultos */
+static void intro_reset(void);
 static int  g_msgSound;   /* [Online] SonidoAvisos */
 static int  g_campMusic = 1;   /* [Online] MusicaCampana */
 static int  g_onlineRules = 4;
@@ -409,6 +410,7 @@ static char __cdecl hkLoad(const char *name)
             memset(g_wallSeen, 0, sizeof g_wallSeen);
             memset(g_seenPS, 0, sizeof g_seenPS);
             g_csLogs = 0;
+            intro_reset();   /* exp130 */
         }
         if (strstr(name, "nvironment"))
             logf_("carga %s (modo %lu, mision actual %ld)", name, *(DWORD *)ADDR_MODE_CURRENT, *(LONG *)0x757530);
@@ -781,6 +783,10 @@ static void msgsend_body(BYTE *m, int a, int b)
  * guarda y se le vuelve a mandar cuando empieza su partida (aviso 0x1e). exp127: no desde el principio
  * sino desde el tiempo que lleva en el anfitrion (msg 0x21, datos +4 = tiempo de inicio). */
 static volatile int g_cutHit;
+/* exp130: intro sincronizada. El anfitrion guarda la primera cinematica que manda su controlador
+ * (0x45a4d5) en el nivel; cuando aparece un jugador de otro cliente (0x619720 con id >= 1001) en los
+ * primeros 2 minutos, se la vuelve a mandar a todos desde el principio (los dos la ven a la vez). */
+static struct { DWORD dst; BYTE d[8]; DWORD t; int resent; } g_intro;
 static BYTE *g_cutWatch;   /* exp129: ultima cinematica con banda sonora (reloj en +0x88), para comparar los dos juegos */
 static DWORD g_cutWatchLog;
 static struct { DWORD dst, type; BYTE d[8]; DWORD t; } g_cutPend;
@@ -802,9 +808,35 @@ static void cut_replay(void)
     logf_("intro: cinematica %d de %08lx reenviada al jugador local desde %.1f s -> %s", *(WORD *)g_cutPend.d, g_cutPend.dst, t, g_cutHit ? "atendida" : "NO atendida");
     g_cutPend.dst = 0;
 }
+static void intro_reset(void)
+{
+    memset(&g_intro, 0, sizeof g_intro);
+    g_cutPend.dst = 0; g_cutReplayAt = 0;
+}
+static void intro_resend(void)
+{
+    BYTE *m = ((BYTE *(__cdecl *)(int, int, int, int))0x4531e0)(0x21, 8, 0, 0), *d;
+    float z = 0.f;
+    if (!m) return;
+    d = ((BYTE *(__thiscall *)(void *))0x416370)(m);
+    if (d) { memcpy(d, g_intro.d, 8); memcpy(d + 4, &z, 4); }
+    *(DWORD *)m = 2;
+    *(DWORD *)(m + 4) = g_intro.dst;
+    oMsgSend(m, 1, 1);
+    logf_("intro: cinematica %d de %08lx relanzada para todos desde el principio (el otro jugador acaba de aparecer, %lu s despues)",
+          *(WORD *)g_intro.d, g_intro.dst, (GetTickCount() - g_intro.t) / 1000);
+}
 static void __cdecl hkMsgSend(BYTE *m, int a, int b)
 {
     int coop = g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
+    if (coop && !g_intro.dst && m && !IsBadReadPtr(m, 0x1c) && *(DWORD *)m == 2 && *(WORD *)(m + 0x10) == 0x21 &&
+        (DWORD)__builtin_return_address(0) == 0x45a4d5) {
+        BYTE *dp = *(BYTE **)(m + 0x18);
+        if (dp && !IsBadReadPtr(dp, 8)) {
+            g_intro.dst = *(DWORD *)(m + 4); memcpy(g_intro.d, dp, 8); g_intro.t = GetTickCount(); g_intro.resent = 0;
+            logf_("intro: cinematica %d de %08lx guardada como intro del nivel", *(WORD *)dp, g_intro.dst);
+        }
+    }
     if (g_log && coop && g_cutWatch && GetTickCount() - g_cutWatchLog >= 2000) {
         g_cutWatchLog = GetTickCount();
         if (!IsBadReadPtr(g_cutWatch, 0x9c) && g_cutWatch[0x98])
@@ -2515,7 +2547,7 @@ static void __fastcall hkConMsg(void *hud, void *unused, BYTE *msg)
         if ((cls == 0x8023 || cls == 0x8024 || cls == 0x8051) && d && !IsBadReadPtr(d, 8)) {
             WORD t = *(WORD *)d;
             int hide = coop && t < 0x100 && g_msgHide[t];
-            if (coop && t == 0x1e && g_cutPend.dst) g_cutReplayAt = GetTickCount() + 1500;   /* exp125: empieza la partida */
+            if (coop && t == 0x1e && g_cutPend.dst) g_cutReplayAt = GetTickCount() + 4000;   /* respaldo: el anfitrion la relanza al aparecer */   /* exp125: empieza la partida */
             if (g_log) {
                 static int n;
                 if (n < 300) { n++; logf_("aviso de consola (%s): clase %04x tipo %02x dato %08lx%s", coop ? "coop en red" : "local", cls, t, *(DWORD *)(d + 4), hide ? " (oculto)" : ""); }
@@ -2540,7 +2572,15 @@ static char __cdecl hkClSpawn(DWORD id)
         if (g_log && last != id) { last = id; logf_("servidor: el cliente %lu aun no tiene personaje; se espera en vez de echarlo (NOT_IN_GAME)", id); }
         return 0;
     }
-    return oClSpawn(id);
+    {
+        char r = oClSpawn(id);
+        if (r && id >= 1001 && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && g_intro.dst && !g_intro.resent &&
+            GetTickCount() - g_intro.t < 120000) {
+            g_intro.resent = 1;
+            intro_resend();
+        }
+        return r;
+    }
 }
 /* exp122: mensajes que recibe el controlador de cinematicas del cliente (0x45a120, thiscall, msg) */
 typedef char (__fastcall *PFN_CUTMSG)(BYTE *, void *, BYTE *);
