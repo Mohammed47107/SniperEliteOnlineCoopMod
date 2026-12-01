@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp123"
+#define COOP_VERSION "1.3-exp124"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -922,10 +922,22 @@ static void *__cdecl resp_find(void *actor)
     }
     return p;
 }
+/* exp124: donde aparecio cada jugador (punto y momento), para no poner al otro encima */
+static struct { void *actor; float p[3]; DWORD t; } g_spawnAt[8];
+static void spawn_note(void *actor, const float *p)
+{
+    int i, k = 0;
+    for (i = 0; i < 8; i++) if (g_spawnAt[i].actor == actor || !g_spawnAt[i].actor) { k = i; break; }
+    if (i == 8) for (i = 1; i < 8; i++) if (g_spawnAt[i].t < g_spawnAt[k].t) k = i;
+    g_spawnAt[k].actor = actor; memcpy(g_spawnAt[k].p, p, 12); g_spawnAt[k].t = GetTickCount();
+}
 static char __fastcall resp_spawn(void *pt, void *unused, void *actor)
 {
+    char r;
     if (pt == g_fakePoint) return 1;
-    return ((PFN_PTSPAWN)0x591860)(pt, unused, actor);
+    r = ((PFN_PTSPAWN)0x591860)(pt, unused, actor);
+    if (r && pt && !IsBadReadPtr((BYTE *)pt + 0x10, 12)) spawn_note(actor, (float *)((BYTE *)pt + 0x10));
+    return r;
 }
 
 /* Cada punto de aparicion (SpawnPoint) tiene una mascara de modos (+0x34) que 0x591700 compara con
@@ -947,8 +959,23 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
      * aparecer lo pone a 0), asi cada jugador toma un punto distinto. */
     if (!r && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && pt && !IsBadReadPtr((BYTE *)pt + 0x38, 4))
         r = *(float *)((BYTE *)pt + 0x38) >= 5.0f;
-    /* y libre: si otro jugador vivo esta encima (a menos de 0,5 m; en level03d los puntos estan a 0,7 m), aparecer ahi deja a los dos
-     * trabados; se rechaza y el juego toma el siguiente punto */
+    /* y libre: si otro jugador vivo esta cerca, aparecer ahi deja a los dos trabados; se rechaza y el
+     * juego toma el siguiente punto. exp124: 1,5 m (antes 0,5; en Meet the Courier los 4 puntos estan
+     * a 0,7-1,9 m), contando tambien donde aparecio el otro en los ultimos 20 s. */
+    if (r && !orig && pt) {
+        int i;
+        float *pp = (float *)((BYTE *)pt + 0x10);
+        for (i = 0; i < 8; i++) {
+            float dx, dz;
+            if (!g_spawnAt[i].actor || g_spawnAt[i].actor == actor || GetTickCount() - g_spawnAt[i].t > 20000) continue;
+            dx = g_spawnAt[i].p[0] - pp[0]; dz = g_spawnAt[i].p[2] - pp[2];
+            if (g_spawnAt[i].p[1] - pp[1] > 2.0f || g_spawnAt[i].p[1] - pp[1] < -2.0f) continue;
+            if (dx * dx + dz * dz < 1.5f * 1.5f) {
+                if (g_csLogs < 200) logf_("  otro jugador %p aparecio a %.1f m del punto hace %lu ms", g_spawnAt[i].actor, sqrtf(dx * dx + dz * dz), GetTickCount() - g_spawnAt[i].t);
+                r = 0; orig = 2; break;
+            }
+        }
+    }
     if (r && !orig && pt) {
         int i;
         float *pp = (float *)((BYTE *)pt + 0x10);
@@ -972,7 +999,7 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
             /* en otro piso (mas de 2 m por encima o por debajo) no estorba */
             if (dy > 2.0f || dy < -2.0f) continue;
             if (g_csLogs < 200) logf_("  otro jugador %p a %.1f m del punto (altura %+.1f m)", a, sqrtf(dx * dx + dz * dz), dy);
-            if (dx * dx + dz * dz < 0.5f * 0.5f) { r = 0; orig = 2; break; }
+            if (dx * dx + dz * dz < 1.5f * 1.5f) { r = 0; orig = 2; break; }
         }
     }
     if (g_csLogs < 200 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
@@ -2867,6 +2894,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     if (g_log) oPhInt = (PFN_PHINT)detour(0x634660, (void *)hkPhInt, 5, eIn);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
+                {   /* exp124: antes solo se instalaba con Log=1 */
+                    static const BYTE eC[] = {0x64, 0xa1, 0x00, 0x00, 0x00, 0x00};
+                    oCanSpawn = (PFN_CANSPAWN)detour(0x591700, (void *)hkCanSpawn, 6, eC);
+                }
                 {
                     static const BYTE eO[] = {0x51, 0xa0, 0x00, 0x4b, 0x80, 0x00};
                     oOver = (PFN_OVER)detour(0x617ad0, (void *)hkOver, 6, eO);
@@ -2938,10 +2969,6 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         oFindBody = (PFN_FINDBODY)detour(0x5e69e0, (void *)hkFindBody, 6, eFb);
 
                     }
-                }
-                {
-                    static const BYTE eC[] = {0x64, 0xa1, 0x00, 0x00, 0x00, 0x00};
-                    oCanSpawn = (PFN_CANSPAWN)detour(0x591700, (void *)hkCanSpawn, 6, eC);
                 }
                 oPState = (PFN_PSTATE)detour(0x56b0a0, (void *)hkPState, 9, eP);
                 {
