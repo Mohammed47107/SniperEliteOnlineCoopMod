@@ -2386,7 +2386,7 @@ static PFN_CONMSG oConMsg;
 static void msghide_parse(const char *v)
 {
     memset(g_msgHide, 0, sizeof g_msgHide);
-    while (*v) {
+    while (*v && *v != ';') {   /* el ini puede traer un comentario detras */
         char *e;
         unsigned long a = strtoul(v, &e, 16), b = a;
         if (e == v) { v++; continue; }
