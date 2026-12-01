@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp125"
+#define COOP_VERSION "1.3-exp126"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2604,6 +2604,23 @@ static void __fastcall hkHudLay(BYTE *e, void *unused)
         l[0] += dx; l[1] += dy;
         oHudLay(e, unused);
         l[0] -= dx; l[1] -= dy;
+    }
+    /* exp126: minimapa ampliado (F1): rectangulos del minimapa (0x70a2dc), su imagen (0x70a250) y las
+     * flechas de jugador (0x70a19c) cada vez que cambian */
+    if (g_log && (*(DWORD *)e == 0x70a2dc || *(DWORD *)e == 0x70a250 || (*(DWORD *)e == 0x70a19c && e[0x14]))) {
+        static struct { void *e; float r[8]; } last[12];
+        static int nl, logs;
+        float *a = (float *)(e + 0x18);
+        int i;
+        for (i = 0; i < nl && last[i].e != e; i++) ;
+        if (i == nl && nl < 12) { last[i].e = e; nl++; }
+        if (i < nl && logs < 400 && (fabsf(last[i].r[2] - a[2]) > 0.001f || fabsf(last[i].r[4] - a[4]) > 0.02f || fabsf(last[i].r[5] - a[5]) > 0.02f ||
+                                     fabsf(last[i].r[6] - a[6]) > 0.001f || (*(DWORD *)e != 0x70a19c && fabsf(last[i].r[0] - a[0]) > 0.001f))) {
+            memcpy(last[i].r, a, sizeof last[i].r); logs++;
+            logf_("minimapa: %08lx %p relativo (%.3f, %.3f) tamano (%.3f, %.3f) | +28 (%.3f, %.3f, %.3f, %.3f) +38 (%.3f, %.3f, %.3f, %.3f)",
+                  *(DWORD *)e, e, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                  *(float *)(e + 0x38), *(float *)(e + 0x3c), *(float *)(e + 0x40), *(float *)(e + 0x44));
+        }
     }
     /* exp112: posicion final de los textos 0x709ee0 que no son de la lista de objetos recogidos
      * (buscando el numero de la rueda de objetos) */
