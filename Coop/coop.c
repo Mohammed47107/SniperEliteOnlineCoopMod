@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp128"
+#define COOP_VERSION "1.3-exp129"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -781,6 +781,8 @@ static void msgsend_body(BYTE *m, int a, int b)
  * guarda y se le vuelve a mandar cuando empieza su partida (aviso 0x1e). exp127: no desde el principio
  * sino desde el tiempo que lleva en el anfitrion (msg 0x21, datos +4 = tiempo de inicio). */
 static volatile int g_cutHit;
+static BYTE *g_cutWatch;   /* exp129: ultima cinematica con banda sonora (reloj en +0x88), para comparar los dos juegos */
+static DWORD g_cutWatchLog;
 static struct { DWORD dst, type; BYTE d[8]; DWORD t; } g_cutPend;
 static DWORD g_cutReplayAt;
 static void cut_replay(void)
@@ -803,6 +805,12 @@ static void cut_replay(void)
 static void __cdecl hkMsgSend(BYTE *m, int a, int b)
 {
     int coop = g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
+    if (g_log && coop && g_cutWatch && GetTickCount() - g_cutWatchLog >= 2000) {
+        g_cutWatchLog = GetTickCount();
+        if (!IsBadReadPtr(g_cutWatch, 0x9c) && g_cutWatch[0x98])
+            logf_("cinematica en curso [%lu ms]: reloj %.2f s", GetTickCount(), *(float *)(g_cutWatch + 0x88));
+        else g_cutWatch = NULL;
+    }
     if (coop && g_cutReplayAt && (int)(GetTickCount() - g_cutReplayAt) >= 0) {
         g_cutReplayAt = 0;
         if (g_cutPend.dst) cut_replay();
@@ -1008,8 +1016,8 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
     if (!r && g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && pt && !IsBadReadPtr((BYTE *)pt + 0x38, 4))
         r = *(float *)((BYTE *)pt + 0x38) >= 5.0f;
     /* y libre: si otro jugador vivo esta cerca, aparecer ahi deja a los dos trabados; se rechaza y el
-     * juego toma el siguiente punto. exp124: 1,5 m (antes 0,5; en Meet the Courier los 4 puntos estan
-     * a 0,7-1,9 m), contando tambien donde aparecio el otro en los ultimos 20 s. */
+     * juego toma el siguiente punto. exp124: contando tambien donde aparecio el otro en los ultimos 20 s.
+     * exp129: 1,2 m (Meet the Courier: puntos a 0,7 y 1,7 m; Infiltrarse en la plaza: a 1,4 m). */
     if (r && !orig && pt) {
         int i;
         float *pp = (float *)((BYTE *)pt + 0x10);
@@ -1018,7 +1026,7 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
             if (!g_spawnAt[i].actor || g_spawnAt[i].actor == actor || GetTickCount() - g_spawnAt[i].t > 20000) continue;
             dx = g_spawnAt[i].p[0] - pp[0]; dz = g_spawnAt[i].p[2] - pp[2];
             if (g_spawnAt[i].p[1] - pp[1] > 2.0f || g_spawnAt[i].p[1] - pp[1] < -2.0f) continue;
-            if (dx * dx + dz * dz < 1.5f * 1.5f) {
+            if (dx * dx + dz * dz < 1.2f * 1.2f) {
                 if (g_csLogs < 200) logf_("  otro jugador %p aparecio a %.1f m del punto hace %lu ms", g_spawnAt[i].actor, sqrtf(dx * dx + dz * dz), GetTickCount() - g_spawnAt[i].t);
                 r = 0; orig = 2; break;
             }
@@ -1047,7 +1055,7 @@ static char __fastcall hkCanSpawn(void *pt, void *unused, void *actor)
             /* en otro piso (mas de 2 m por encima o por debajo) no estorba */
             if (dy > 2.0f || dy < -2.0f) continue;
             if (g_csLogs < 200) logf_("  otro jugador %p a %.1f m del punto (altura %+.1f m)", a, sqrtf(dx * dx + dz * dz), dy);
-            if (dx * dx + dz * dz < 1.5f * 1.5f) { r = 0; orig = 2; break; }
+            if (dx * dx + dz * dz < 1.2f * 1.2f) { r = 0; orig = 2; break; }
         }
     }
     if (g_csLogs < 200 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
@@ -2542,6 +2550,16 @@ static char __fastcall hkCutMsg(BYTE *self, void *unused, BYTE *msg)
     char r;
     if (msg && !IsBadReadPtr(msg, 0x1c) && (*(WORD *)(msg + 0x10) == 0x20 || *(WORD *)(msg + 0x10) == 0x21)) g_cutHit = 1;
     r = oCutMsg(self, unused, msg);
+    /* exp129: al empezar a mitad (msg 0x21 con tiempo) la imagen salta con 0x474ea0 (reloj +0x88) pero
+     * la banda sonora (flujo +0x38) arranca desde 0: se mueve al mismo tiempo con 0x428e80(flujo, s) */
+    if (msg && !IsBadReadPtr(msg, 0x1c) && *(WORD *)(msg + 0x10) == 0x21) {
+        BYTE *d = *(BYTE **)(msg + 0x18), *c = self && !IsBadReadPtr(self + 0x5c, 4) ? *(BYTE **)(self + 0x5c) : NULL;
+        if (d && !IsBadReadPtr(d, 8) && *(float *)(d + 4) > 0.5f && c && !IsBadReadPtr(c, 0x9c) && c[0x8c] && *(long *)(c + 0x38) != -1) {
+            ((void (__cdecl *)(long, float))0x428e80)(*(long *)(c + 0x38), *(float *)(c + 0x88));
+            logf_("intro: banda sonora %ld movida a %.2f s", *(long *)(c + 0x38), *(float *)(c + 0x88));
+        }
+        if (c) { g_cutWatch = c; }
+    }
     if (msg && !IsBadReadPtr(msg, 0x1c)) {
         WORD t = *(WORD *)(msg + 0x10);
         BYTE *d = *(BYTE **)(msg + 0x18);
