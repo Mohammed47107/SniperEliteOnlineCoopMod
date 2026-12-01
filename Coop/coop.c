@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp121"
+#define COOP_VERSION "1.3-exp122"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -730,6 +730,17 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
                           *(DWORD *)ADDR_MODE_CURRENT, kind, dst, *(DWORD *)(dp + 0xc), *(DWORD *)(dp + 0x10) & 0x1fffffff, *(DWORD *)(dp + 0x10) >> 29,
                           *(float *)dp, *(float *)(dp + 4), *(float *)(dp + 8), r[0], r[1], r[2], r[3]);
                 else logf_("objetivo msg 0x14 [modo %lu]: %08lx -> %08lx sin datos (%p)", *(DWORD *)ADDR_MODE_CURRENT, kind, dst, dp);
+            }
+        }
+        /* exp122: cinematicas. El controlador del servidor (Asura_ServerEntity_CutsceneController,
+         * 0x45a380...) manda al del cliente (clase 2) 0x20 = empezar / 0x21 = empezar en t;
+         * datos +0 indice de cinematica, +4 tiempo */
+        if (kind == 2 && type >= 0x20 && type <= 0x24) {
+            static int nc;
+            if (nc < 100) {
+                nc++;
+                logf_("cinematica enviada [modo %lu]: msg %02lx -> %08lx indice %d t %.2f (envio %d %d, desde %08lx)", *(DWORD *)ADDR_MODE_CURRENT, type, dst,
+                      dp && !IsBadReadPtr(dp, 8) ? *(WORD *)dp : -1, dp && !IsBadReadPtr(dp, 8) && type == 0x21 ? *(float *)(dp + 4) : 0.f, a, b, ra);
             }
         }
         /* ruido: actualizaciones de red de cada cuadro (exp89) */
@@ -2430,6 +2441,24 @@ static void __fastcall hkConMsg(void *hud, void *unused, BYTE *msg)
     }
     oConMsg(hud, unused, msg);
 }
+/* exp122: mensajes que recibe el controlador de cinematicas del cliente (0x45a120, thiscall, msg) */
+typedef char (__fastcall *PFN_CUTMSG)(BYTE *, void *, BYTE *);
+static PFN_CUTMSG oCutMsg;
+static char __fastcall hkCutMsg(BYTE *self, void *unused, BYTE *msg)
+{
+    char r = oCutMsg(self, unused, msg);
+    if (msg && !IsBadReadPtr(msg, 0x1c)) {
+        WORD t = *(WORD *)(msg + 0x10);
+        BYTE *d = *(BYTE **)(msg + 0x18);
+        static int n;
+        if (t >= 0x20 && t <= 0x24 && n < 100) {
+            n++;
+            logf_("cinematica recibida [modo %lu]: msg %02x en %p indice %d -> %d", *(DWORD *)ADDR_MODE_CURRENT, t, self,
+                  d && !IsBadReadPtr(d, 2) ? *(WORD *)d : -1, r);
+        }
+    }
+    return r;
+}
 typedef void (__fastcall *PFN_HUDLAY)(BYTE *, void *);
 static PFN_HUDLAY oHudLay;
 static void __fastcall hkHudLay(BYTE *e, void *unused)
@@ -2719,6 +2748,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         {
                             static const BYTE eF[] = {0x8b, 0x4c, 0x24, 0x04, 0x81, 0xf9, 0xff, 0xff, 0x00, 0x00};
                             oFireEv = (PFN_FIREEV)detour(0x459850, (void *)hkFireEv, 10, eF);
+                        }
+                        {
+                            static const BYTE eCu[] = {0x51, 0xa0, 0xdf, 0x4b, 0x78, 0x00};
+                            oCutMsg = (PFN_CUTMSG)detour(0x45a120, (void *)hkCutMsg, 6, eCu);
                         }
                         {
                             static const BYTE eD[] = {0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x7e, 0xd8};
