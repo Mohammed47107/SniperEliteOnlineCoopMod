@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp127"
+#define COOP_VERSION "1.3-exp128"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2548,8 +2548,14 @@ static char __fastcall hkCutMsg(BYTE *self, void *unused, BYTE *msg)
         static int n;
         if (t >= 0x20 && t <= 0x24 && n < 100) {
             n++;
-            logf_("cinematica recibida [modo %lu]: msg %02x en %p indice %d -> %d", *(DWORD *)ADDR_MODE_CURRENT, t, self,
-                  d && !IsBadReadPtr(d, 2) ? *(WORD *)d : -1, r);
+            /* exp128: audio. La cinematica (self+0x5c) arranca su banda sonora (0x474a63) si +0x8c y
+             * no 0x789bd8: abre el flujo con 0x428cb0 (identificador en +0x38, -1 = fallo) */
+            BYTE *c = self && !IsBadReadPtr(self + 0x5c, 4) ? *(BYTE **)(self + 0x5c) : NULL;
+            int ok = c && !IsBadReadPtr(c, 0x9c);
+            logf_("cinematica recibida [modo %lu]: msg %02x en %p indice %d t %.2f -> %d | banda sonora %d flujo %ld bloqueo %d sonando %d reproduciendo %d",
+                  *(DWORD *)ADDR_MODE_CURRENT, t, self, d && !IsBadReadPtr(d, 8) ? *(WORD *)d : -1,
+                  d && !IsBadReadPtr(d, 8) && t == 0x21 ? *(float *)(d + 4) : 0.f, r,
+                  ok ? c[0x8c] : -1, ok ? *(long *)(c + 0x38) : -2L, *(BYTE *)0x789bd8, *(BYTE *)0x78a040, ok ? c[0x98] : -1);
         }
     }
     return r;
