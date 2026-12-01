@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp122"
+#define COOP_VERSION "1.3-exp123"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2391,7 +2391,7 @@ static char __fastcall hkWheelUpd(BYTE *e, void *unused)
 static BYTE g_msgHide[0x100];
 /* exp121: musica. El gestor de musica dinamica (0x4a74c0: elige ambiente/combate y pone el siguiente
  * tema) sale sin hacer nada si la partida es en red (0x4a74cb), igual que la intensidad (0x4a72c0,
- * 0x4a72c3) y la tension (0x4a6fd0, 0x4a6fe8): en el multijugador solo suena el tema inicial y al
+ * 0x4a72c3) y la tension (0x4a6fd0, 0x4a6fe8, ya cubierta como reloj de la mision): en el multijugador solo suena el tema inicial y al
  * acabarse queda en silencio, y nunca hay musica de combate. En coop en red se responde "no". */
 static char __cdecl music_isnet(void)
 {
@@ -2440,6 +2440,23 @@ static void __fastcall hkConMsg(void *hud, void *unused, BYTE *msg)
         }
     }
     oConMsg(hud, unused, msg);
+}
+/* exp123: 0x619720(id de cliente) hace aparecer (o pasa a espectador) al jugador de ese cliente; si
+ * su personaje no existe todavia (0x464d00 en 0x75a4e4) le manda el error 0x72
+ * SNIPE_TERMINATED_SERVER_CLIENT_NOT_IN_GAME y lo echa. Al pasar de mision el servidor lo llama para
+ * los clientes "en partida" mientras el jugador 2 aun esta cargando el nivel: en coop en red se
+ * espera (no se hace nada) hasta que su personaje exista. */
+typedef char (__cdecl *PFN_CLSPAWN)(DWORD);
+static PFN_CLSPAWN oClSpawn;
+static char __cdecl hkClSpawn(DWORD id)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET &&
+        !((void *(__thiscall *)(void *, DWORD, int))0x464d00)((void *)0x75a4e4, id, 1)) {
+        static DWORD last;
+        if (g_log && last != id) { last = id; logf_("servidor: el cliente %lu aun no tiene personaje; se espera en vez de echarlo (NOT_IN_GAME)", id); }
+        return 0;
+    }
+    return oClSpawn(id);
 }
 /* exp122: mensajes que recibe el controlador de cinematicas del cliente (0x45a120, thiscall, msg) */
 typedef char (__fastcall *PFN_CUTMSG)(BYTE *, void *, BYTE *);
@@ -2862,7 +2879,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     patch_call_to(0x4ff660, 0x60d650, (void *)msgsound_isnet);
                     patch_call_to(0x4a74cb, 0x60d650, (void *)music_isnet);
                     patch_call_to(0x4a72c3, 0x60d650, (void *)music_isnet);
-                    patch_call_to(0x4a6fe8, 0x60d650, (void *)music_isnet);
+                }
+                {
+                    static const BYTE eCs[] = {0x83, 0xec, 0x08, 0x56, 0x57};
+                    oClSpawn = (PFN_CLSPAWN)detour(0x619720, (void *)hkClSpawn, 5, eCs);
                 }
                 {
                     static const BYTE eAs[] = {0x56, 0x8b, 0xf1, 0x8b, 0x86, 0xe0, 0x02, 0x00, 0x00};
