@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp124"
+#define COOP_VERSION "1.3-exp125"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -711,7 +711,7 @@ static MSGSITE g_msgSite[512];
 static volatile LONG g_msgOver;
 typedef void (__cdecl *PFN_MSGSEND)(BYTE *, int, int);
 static PFN_MSGSEND oMsgSend;
-static void __cdecl hkMsgSend(BYTE *m, int a, int b)
+static void msgsend_body(BYTE *m, int a, int b)
 {
     if (g_log && m && !IsBadReadPtr(m, 0x1c)) {
         DWORD ra = (DWORD)__builtin_return_address(0), type = *(WORD *)(m + 0x10), kind = *(DWORD *)m, dst = *(DWORD *)(m + 4);
@@ -774,6 +774,50 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
         if (i == 512) g_msgOver++;
     }
     oMsgSend(m, a, b);
+}
+/* exp125: intro del jugador 2. Al cargar el nivel el anfitrion manda la intro (cinematica, msg 0x20/0x21
+ * al controlador del cliente, clase 2) justo cuando el jugador 2 pide entrar en la partida: le llega por
+ * la red (0x454765) pero su controlador todavia no la atiende (0x45a120 no se llama) y se pierde. Se
+ * guarda y se le vuelve a mandar desde el principio cuando empieza su partida (aviso 0x1e). */
+static volatile int g_cutHit;
+static struct { DWORD dst, type; BYTE d[8]; DWORD t; } g_cutPend;
+static DWORD g_cutReplayAt;
+static void cut_replay(void)
+{
+    BYTE *m, *d;
+    m = ((BYTE *(__cdecl *)(int, int, int, int))0x4531e0)(g_cutPend.type, 8, 0, 0);
+    if (!m) return;
+    d = ((BYTE *(__thiscall *)(void *))0x416370)(m);
+    if (d) { memcpy(d, g_cutPend.d, 8); if (g_cutPend.type == 0x21) *(float *)(d + 4) = 0.f; }
+    *(DWORD *)m = 2;
+    *(DWORD *)(m + 4) = g_cutPend.dst;
+    g_cutHit = 0;
+    oMsgSend(m, 1, 0);
+    logf_("intro: cinematica %d de %08lx reenviada al jugador local -> %s", *(WORD *)g_cutPend.d, g_cutPend.dst, g_cutHit ? "atendida" : "NO atendida");
+    g_cutPend.dst = 0;
+}
+static void __cdecl hkMsgSend(BYTE *m, int a, int b)
+{
+    int coop = g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
+    if (coop && g_cutReplayAt && (int)(GetTickCount() - g_cutReplayAt) >= 0) {
+        g_cutReplayAt = 0;
+        if (g_cutPend.dst) cut_replay();
+    }
+    if (coop && m && !IsBadReadPtr(m, 0x1c) && *(DWORD *)m == 2 && (*(WORD *)(m + 0x10) == 0x20 || *(WORD *)(m + 0x10) == 0x21) &&
+        (DWORD)__builtin_return_address(0) == 0x454765) {
+        BYTE *dp = *(BYTE **)(m + 0x18);
+        DWORD dst = *(DWORD *)(m + 4), type = *(WORD *)(m + 0x10);
+        BYTE d[8] = {0};
+        if (dp && !IsBadReadPtr(dp, 8)) memcpy(d, dp, 8);
+        g_cutHit = 0;
+        msgsend_body(m, a, b);
+        if (!g_cutHit) {
+            g_cutPend.dst = dst; g_cutPend.type = type; memcpy(g_cutPend.d, d, 8); g_cutPend.t = GetTickCount();
+            logf_("intro: la cinematica %d de %08lx llego antes de entrar en la partida; se repetira al empezar", *(WORD *)d, dst);
+        } else if (g_cutPend.dst == dst) g_cutPend.dst = 0;
+        return;
+    }
+    msgsend_body(m, a, b);
 }
 /* exp92: 0x459850(evento, destino) dispara un evento del nivel (mensajes en cascada por 0x4592d0).
  * Se anota cada combinacion (evento, destino, quien llama) las primeras 3 veces, con la pila. */
@@ -2459,6 +2503,7 @@ static void __fastcall hkConMsg(void *hud, void *unused, BYTE *msg)
         if ((cls == 0x8023 || cls == 0x8024 || cls == 0x8051) && d && !IsBadReadPtr(d, 8)) {
             WORD t = *(WORD *)d;
             int hide = coop && t < 0x100 && g_msgHide[t];
+            if (coop && t == 0x1e && g_cutPend.dst) g_cutReplayAt = GetTickCount() + 1500;   /* exp125: empieza la partida */
             if (g_log) {
                 static int n;
                 if (n < 300) { n++; logf_("aviso de consola (%s): clase %04x tipo %02x dato %08lx%s", coop ? "coop en red" : "local", cls, t, *(DWORD *)(d + 4), hide ? " (oculto)" : ""); }
@@ -2490,7 +2535,9 @@ typedef char (__fastcall *PFN_CUTMSG)(BYTE *, void *, BYTE *);
 static PFN_CUTMSG oCutMsg;
 static char __fastcall hkCutMsg(BYTE *self, void *unused, BYTE *msg)
 {
-    char r = oCutMsg(self, unused, msg);
+    char r;
+    if (msg && !IsBadReadPtr(msg, 0x1c) && (*(WORD *)(msg + 0x10) == 0x20 || *(WORD *)(msg + 0x10) == 0x21)) g_cutHit = 1;
+    r = oCutMsg(self, unused, msg);
     if (msg && !IsBadReadPtr(msg, 0x1c)) {
         WORD t = *(WORD *)(msg + 0x10);
         BYTE *d = *(BYTE **)(msg + 0x18);
@@ -2786,16 +2833,16 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 {
                     static const BYTE eN[] = {0xa0, 0x67, 0x3f, 0x7e, 0x00};
                     oIsNet = (PFN_ISNETG)detour(0x60d650, (void *)hkIsNet, 5, eN);
-                    if (g_log) {
+                    {   /* exp125: tambien con Log=0 (intro del jugador 2) */
                         static const BYTE eM[] = {0x55, 0x8b, 0xec, 0x83, 0xe4, 0xf8};
+                        static const BYTE eCu[] = {0x51, 0xa0, 0xdf, 0x4b, 0x78, 0x00};
                         oMsgSend = (PFN_MSGSEND)detour(0x453ef0, (void *)hkMsgSend, 6, eM);
+                        oCutMsg = (PFN_CUTMSG)detour(0x45a120, (void *)hkCutMsg, 6, eCu);
+                    }
+                    if (g_log) {
                         {
                             static const BYTE eF[] = {0x8b, 0x4c, 0x24, 0x04, 0x81, 0xf9, 0xff, 0xff, 0x00, 0x00};
                             oFireEv = (PFN_FIREEV)detour(0x459850, (void *)hkFireEv, 10, eF);
-                        }
-                        {
-                            static const BYTE eCu[] = {0x51, 0xa0, 0xdf, 0x4b, 0x78, 0x00};
-                            oCutMsg = (PFN_CUTMSG)detour(0x45a120, (void *)hkCutMsg, 6, eCu);
                         }
                         {
                             static const BYTE eD[] = {0x56, 0x8b, 0xf1, 0x57, 0x8d, 0x7e, 0xd8};
