@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp133"
+#define COOP_VERSION "1.3-exp134"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2203,7 +2203,7 @@ static int __cdecl hkColl(void *body)
     }
     if (g_collOn) {
         float *q = (float *)0x819040;
-        int hit = 0, pk;
+        int hit = 0, pk, any = 0;
         for (pk = 0; pk < 8 && !hit; pk++) {   /* consulta de un jugador: su posicion cae dentro de la caja */
             BYTE *p = (BYTE *)g_pActors[pk], *vb, *node;
             float x, z;
@@ -2212,13 +2212,17 @@ static int __cdecl hkColl(void *body)
             if (IsBadReadPtr(p + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
             node = *(BYTE **)(p + 4 + *(int *)(vb + 8) + 0xc);
             if (!node || IsBadReadPtr(node + 8, 12)) continue;
+            any = 1;
             x = *(float *)(node + 8); z = *(float *)(node + 0x10);
             if (x >= q[0] - 0.5f && x <= q[1] + 0.5f && z >= q[4] - 0.5f && z <= q[5] + 0.5f) hit = 1;
         }
         (void)g_collZ;
+        /* exp134: en el cliente no hay personajes del servidor: se anotan los objetos dinamicos de todas
+         * las consultas (los muros son dinamicos), sin las piezas estaticas */
+        if (!any) hit = 2;
         if (hit) {
             int i, n;
-            n = *(int *)0x819494; if (n > 128) n = 128;
+            n = hit == 2 ? 0 : *(int *)0x819494; if (n > 128) n = 128;
             for (i = 0; i < n; i++) {
                 BYTE *o = *(BYTE **)(0x819268 + i * 4);
                 int k;
@@ -2238,11 +2242,13 @@ static int __cdecl hkColl(void *body)
                 for (k = 0; k < 256 && g_collSeen[k] && g_collSeen[k] != o; k++) ;
                 if (k == 256 || g_collSeen[k]) continue;
                 g_collSeen[k] = o;
-                logf_("F7: objeto dinamico %p (vtabla %08lx, id %08lx, banderas %08lx) caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f) [cuerpo %p, banderas %08lx]",
+                logf_("F7: objeto dinamico %p (vtabla %08lx, id %08lx, banderas %08lx) caja (%.1f..%.1f, %.1f..%.1f, %.1f..%.1f) [cuerpo %p, banderas %08lx, en (%.1f, %.1f, %.1f)]%s",
                       o, *(DWORD *)o, *(DWORD *)(o + 4), *(DWORD *)(o + 0x54),
                       ((float *)(o + 0x38))[0], ((float *)(o + 0x38))[1], ((float *)(o + 0x38))[2], ((float *)(o + 0x38))[3],
                       ((float *)(o + 0x38))[4], ((float *)(o + 0x38))[5], body,
-                      body && !IsBadReadPtr((BYTE *)body + 0x54, 4) ? *(DWORD *)((BYTE *)body + 0x54) : 0);
+                      body && !IsBadReadPtr((BYTE *)body + 0x54, 4) ? *(DWORD *)((BYTE *)body + 0x54) : 0,
+                      body ? *(float *)((BYTE *)body + 8) : 0.f, body ? *(float *)((BYTE *)body + 0xc) : 0.f, body ? *(float *)((BYTE *)body + 0x10) : 0.f,
+                      is_coop_wall(o) ? " (muro del coop: se ignora)" : "");
             }
         }
     }
