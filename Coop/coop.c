@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp136"
+#define COOP_VERSION "1.3-exp137"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -71,10 +71,10 @@ static float g_hudOff[4];
  * 0x), que se suman a los del grupo; un dy grande lo saca de la pantalla (ocultar). */
 static void ini_str(const char *sec, const char *key, const char *def, char *out, int n);
 static float g_hudTextScale = 1.f;
-/* exp133: [HUD]/[HUDOnline] MapaGrandeX / MapaGrandeY: escala de la imagen del mapa ampliado con F1
+/* exp133: [HUDOnline] MapaGrandeX / MapaGrandeY (exp137: solo en el coop en red, nunca en la campana): escala de la imagen del mapa ampliado con F1
  * (0x70a250 dentro del minimapa 0x70a2dc a pantalla completa). Es cuadrada (810 x 810) y con pantalla
  * ancha los iconos se reparten en el ancho 4:3: 1,78 la deja en 16:9. */
-static float g_bigMapSX = 1.78f, g_bigMapSY = 1.f;
+static float g_bigMapSX = 1.f, g_bigMapSY = 1.f;
 /* exp110: los ajustes del HUD se leen de [HUDOnline] en el coop en red y de [HUD] en lo demas
  * (campana): el juego coloca el HUD distinto en cada caso */
 static const char *g_hudSec = "HUD";
@@ -251,14 +251,14 @@ static void write_default_ini(void)
         "; desplazamiento de los grupos del HUD, en fraccion de pantalla (X negativo = izquierda, Y positivo = abajo)\n"
         "BrujulaX=0\nBrujulaY=0\nArmaX=0\nArmaY=0\n"
         "TextoEscalaX=1      ; con arreglos de pantalla ancha 16:9, 0.75 (para que los textos se muevan junto con los dibujos)\n"
-        "MapaGrandeX=1.78    ; ancho de la imagen del mapa ampliado (F1): 1.78 = 16:9 con pantalla ancha, 1 = original\n"
-        "MapaGrandeY=1       ; alto de la imagen del mapa ampliado\n"
         "Elementos=          ; ajustes por elemento: vtabla:dx:dy separados por comas (709f28 = contador 0(0), 709f6c = icono de balas, 70a060 = municion)\n"
         "Subelementos=       ; igual para elementos internos (iconos del minimapa: 70a160, 70a19c, 70a1d8, 70a214)\n"
         "MinimapaCampana=0   ; 1 = minimapa tambien en la campana (como en el multijugador)\n\n"
         "[HUDOnline]\n"
         "; los mismos ajustes de [HUD] (menos MinimapaCampana), usados en el coop online\n"
-        "CamuflajeTextoY=0.67\nCamuflajeTextoX=1.4\nBrujulaX=0\nBrujulaY=0\nArmaX=0\nArmaY=0\nTextoEscalaX=1\nElementos=\nSubelementos=\n\n"
+        "CamuflajeTextoY=0.67\nCamuflajeTextoX=1.4\nBrujulaX=0\nBrujulaY=0\nArmaX=0\nArmaY=0\nTextoEscalaX=1\nElementos=\nSubelementos=\n"
+        "MapaGrandeX=1.78    ; solo online: ancho de la imagen del mapa ampliado (F1): 1.78 = 16:9 con pantalla ancha, 1 = original\n"
+        "MapaGrandeY=1       ; solo online: alto de la imagen del mapa ampliado\n\n"
         "[Avanzado]\n"
         "; Ejes analogicos del joystick para el jugador 2 (indices del motor)\n"
         "CamaraY=25\nCamaraX=24\nMoverY=4\nMoverX=3\n");
@@ -2693,6 +2693,7 @@ static void __fastcall hkHudLay(BYTE *e, void *unused)
             if (g_hudSub[k].vt == *(DWORD *)e && (!g_hudSub[k].pvt || g_hudSub[k].pvt == *(DWORD *)par)) { dx += g_hudSub[k].dx; dy += g_hudSub[k].dy; }
     }
     if (*(DWORD *)e == 0x70a250 && par && *(DWORD *)par == 0x70a2dc && *(float *)(par + 0x30) > 1000.f &&
+        *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET &&
         (g_bigMapSX != 1.f || g_bigMapSY != 1.f)) {
         float o[4];
         memcpy(o, l, sizeof o);
@@ -2787,7 +2788,8 @@ static DWORD WINAPI key_thread(LPVOID p)
                         if (t > 0.1f && t < 3.f && t != g_hudTextScale) { g_hudTextScale = t; logf_("HUD: TextoEscalaX = %.3f", t); }
                     }
                     {
-                        float x = ini_float(g_hudSec, "MapaGrandeX", 1.78f), y = ini_float(g_hudSec, "MapaGrandeY", 1.f);
+                        int on = *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
+                        float x = on ? ini_float("HUDOnline", "MapaGrandeX", 1.78f) : 1.f, y = on ? ini_float("HUDOnline", "MapaGrandeY", 1.f) : 1.f;
                         if (x > 0.2f && x < 4.f && y > 0.2f && y < 4.f && (x != g_bigMapSX || y != g_bigMapSY)) {
                             g_bigMapSX = x; g_bigMapSY = y; logf_("HUD: mapa ampliado escala %.3f x %.3f", x, y);
                         }
