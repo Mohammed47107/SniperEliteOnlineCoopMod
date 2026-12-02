@@ -265,7 +265,9 @@ static void write_default_ini(void)
         "; los mismos ajustes de [HUD] (menos MinimapaCampana), usados en el coop online\n"
         "CamuflajeTextoY=0.67\nCamuflajeTextoX=1.4\nBrujulaX=0\nBrujulaY=0\nArmaX=0\nArmaY=0\nTextoEscalaX=1\nElementos=\nSubelementos=\n"
         "MapaGrandeX=1.78    ; solo online: ancho de la imagen del mapa ampliado (F1): 1.78 = 16:9 con pantalla ancha, 1 = original\n"
-        "MapaGrandeY=1       ; solo online: alto de la imagen del mapa ampliado\n\n"
+        "MapaGrandeY=1       ; solo online: alto de la imagen del mapa ampliado\n"
+        "MapaGrandeIconosX=-0.07 ; solo online: mueve los iconos del mapa ampliado (negativo = izquierda)\n"
+        "MapaGrandeIconosY=0 ; solo online: idem en vertical (negativo = arriba)\n\n"
         "[Avanzado]\n"
         "; Ejes analogicos del joystick para el jugador 2 (indices del motor)\n"
         "CamaraY=25\nCamaraX=24\nMoverY=4\nMoverX=3\n");
@@ -2829,7 +2831,7 @@ static DWORD WINAPI key_thread(LPVOID p)
                         if (x > 0.2f && x < 4.f && y > 0.2f && y < 4.f && (x != g_bigMapSX || y != g_bigMapSY)) {
                             g_bigMapSX = x; g_bigMapSY = y; logf_("HUD: mapa ampliado escala %.3f x %.3f", x, y);
                         }
-                        x = on ? ini_float("HUDOnline", "MapaGrandeIconosX", 0.f) : 0.f; y = on ? ini_float("HUDOnline", "MapaGrandeIconosY", 0.f) : 0.f;
+                        x = on ? ini_float("HUDOnline", "MapaGrandeIconosX", -0.07f) : 0.f; y = on ? ini_float("HUDOnline", "MapaGrandeIconosY", 0.f) : 0.f;
                         if (x > -1.f && x < 1.f && y > -1.f && y < 1.f && (x != g_bigIconDX || y != g_bigIconDY)) {
                             g_bigIconDX = x; g_bigIconDY = y; logf_("HUD: iconos del mapa ampliado desplazados (%.3f, %.3f)", x, y);
                         }
