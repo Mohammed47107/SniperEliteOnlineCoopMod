@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp139"
+#define COOP_VERSION "1.3-exp140"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -81,6 +81,8 @@ static float g_bigIconDX = 0.f, g_bigIconDY = 0.f;
 /* exp139: el minimapa (0x70a2dc) mide la pantalla entera tambien en pequeno (se ve recortado); lo que
  * distingue el mapa ampliado es que la posicion de su imagen (0x70a250, +0x18) no es un numero */
 static int g_bigMapOn;
+static DWORD g_bigMapT;   /* exp140: la imagen se coloca varias veces por cuadro y no siempre sin posicion: se da por
+                           * abierto si en los ultimos 250 ms se vio sin posicion */
 /* exp110: los ajustes del HUD se leen de [HUDOnline] en el coop en red y de [HUD] en lo demas
  * (campana): el juego coloca el HUD distinto en cada caso */
 static const char *g_hudSec = "HUD";
@@ -2700,7 +2702,9 @@ static void __fastcall hkHudLay(BYTE *e, void *unused)
     }
     /* exp138: iconos del mapa ampliado (hijos del minimapa a pantalla completa, salvo la imagen) */
     if (*(DWORD *)e == 0x70a250 && par && *(DWORD *)par == 0x70a2dc) {
-        int on = l[0] != l[0];
+        int on;
+        if (l[0] != l[0]) g_bigMapT = GetTickCount();
+        on = g_bigMapT && GetTickCount() - g_bigMapT < 250;
         if (on != g_bigMapOn) { g_bigMapOn = on; if (g_log) logf_("mapa ampliado %s", on ? "ABIERTO" : "cerrado"); }
     }
     if (par && *(DWORD *)par == 0x70a2dc && *(DWORD *)e != 0x70a250 && g_bigMapOn &&
