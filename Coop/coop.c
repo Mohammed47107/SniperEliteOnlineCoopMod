@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp138"
+#define COOP_VERSION "1.3-exp139"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -78,6 +78,9 @@ static float g_bigMapSX = 1.f, g_bigMapSY = 1.f;
 /* exp138: [HUDOnline] MapaGrandeIconosX / MapaGrandeIconosY: desplazamiento (unidades del minimapa)
  * de los iconos del mapa ampliado, ademas de los de Subelementos (pensados para el minimapa pequeno) */
 static float g_bigIconDX = 0.f, g_bigIconDY = 0.f;
+/* exp139: el minimapa (0x70a2dc) mide la pantalla entera tambien en pequeno (se ve recortado); lo que
+ * distingue el mapa ampliado es que la posicion de su imagen (0x70a250, +0x18) no es un numero */
+static int g_bigMapOn;
 /* exp110: los ajustes del HUD se leen de [HUDOnline] en el coop en red y de [HUD] en lo demas
  * (campana): el juego coloca el HUD distinto en cada caso */
 static const char *g_hudSec = "HUD";
@@ -2696,7 +2699,11 @@ static void __fastcall hkHudLay(BYTE *e, void *unused)
             if (g_hudSub[k].vt == *(DWORD *)e && (!g_hudSub[k].pvt || g_hudSub[k].pvt == *(DWORD *)par)) { dx += g_hudSub[k].dx; dy += g_hudSub[k].dy; }
     }
     /* exp138: iconos del mapa ampliado (hijos del minimapa a pantalla completa, salvo la imagen) */
-    if (par && *(DWORD *)par == 0x70a2dc && *(DWORD *)e != 0x70a250 && *(float *)(par + 0x30) > 1000.f &&
+    if (*(DWORD *)e == 0x70a250 && par && *(DWORD *)par == 0x70a2dc) {
+        int on = l[0] != l[0];
+        if (on != g_bigMapOn) { g_bigMapOn = on; if (g_log) logf_("mapa ampliado %s", on ? "ABIERTO" : "cerrado"); }
+    }
+    if (par && *(DWORD *)par == 0x70a2dc && *(DWORD *)e != 0x70a250 && g_bigMapOn &&
         *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) { dx += g_bigIconDX; dy += g_bigIconDY; }
     if (*(DWORD *)e == 0x70a250 && par && *(DWORD *)par == 0x70a2dc && *(float *)(par + 0x30) > 1000.f &&
         *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET &&
