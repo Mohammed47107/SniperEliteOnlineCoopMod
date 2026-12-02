@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp134"
+#define COOP_VERSION "1.3-exp135"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1962,12 +1962,13 @@ static int is_coop_wall(BYTE *o)
 {
     float *b, dx, dy, dz, lng, thin;
     /* firma comun (Karlshorst: 259 m; Supply Raid: 37 m y 21,5 m): banderas exactas 0x6300 y
-     * 0,2 m de grosor; los bordes normales del mapa no son objetos de esta lista */
+     * 0,2 m de grosor; los bordes normales del mapa no son objetos de esta lista.
+     * exp135: tambien los cortos que tapan una entrada (U-Bahn: 4,3 m y 4 m, alto 4 y 6,6 m) */
     if (!o || IsBadReadPtr(o, 0x58) || (*(DWORD *)(o + 0x54) & 0xffff) != 0x6300) return 0;
     b = (float *)(o + 0x38);
     dx = b[1] - b[0]; dy = b[3] - b[2]; dz = b[5] - b[4];
     lng = dx > dz ? dx : dz; thin = dx < dz ? dx : dz;
-    return lng >= 10.0f && thin <= 0.3f && dy >= 2.0f;
+    return lng >= 3.0f && thin <= 0.3f && dy >= 2.0f;
 }
 /* cuerpos que alguien esta cargando (coop en red): director y objeto de colision del cuerpo.
  * El "nodo" de un personaje es su objeto de colision dinamico (posicion en +8, banderas en +0x54). */
