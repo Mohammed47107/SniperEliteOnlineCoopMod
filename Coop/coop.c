@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp135"
+#define COOP_VERSION "1.3-exp136"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -587,10 +587,12 @@ static void __fastcall hkAState(void *self, void *unused, int st)
     static int busy;
     g_lastActor = self;
     note_player_actor(self);
-    /* exp132: la reaparicion no pasa por aqui; se usa el inicio de ronda (5 estando vivo, tras el Ready) + 4 s */
-    if (st == 5 && before == 2 && g_intro.dst && g_intro.p2 && !g_intro.resent && GetTickCount() - g_intro.t < 120000 &&
+    /* exp132: la reaparicion no pasa por aqui; se usa el inicio de ronda (5 estando vivo, tras el Ready) + 4 s.
+     * exp136: cada jugador hace su inicio de ronda al pulsar Ready y esa "muerte" corta el sonido de la
+     * intro: se vuelve a programar con cada uno (hasta 4 veces), asi vale el del ultimo en pulsar Ready */
+    if (st == 5 && before == 2 && g_intro.dst && g_intro.p2 && g_intro.resent < 4 && GetTickCount() - g_intro.t < 120000 &&
         g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
-        g_intro.resent = 1;
+        g_intro.resent++;
         g_intro.at = GetTickCount() + 4000;
         logf_("intro: inicio de ronda con el otro jugador; se relanzara en 4 s");
     }
