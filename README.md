@@ -25,6 +25,12 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - HUD de la campaña en online: indicador de camuflaje (0-75 %), monitor de pulsaciones solo en la mira, números de la lista de objetos recogidos y de la rueda de objetos.
 - Minimapa también en la campaña (opcional) y HUD ajustable para pantalla ancha (ver más abajo).
 - Cargar cadáveres y heridos vivos al hombro y soltarlos (todavía con animaciones raras; el compañero de Karlshorst solo se suelta en la cinemática).
+- Música dinámica de la campaña (ambiente, combate y siguiente tema): ya no se queda en silencio al acabar el primer tema.
+- Los avisos de bajas y bonificaciones ("Silent Kill!", "Long Range Head Shot!"...) se ven como en la campaña, sin sonido y sin cortar la música.
+- Pasar de misión sin que el anfitrión eche al jugador 2 mientras carga ("client not in game").
+- Intro de la misión para todos: el anfitrión la vuelve a lanzar desde el principio cuando el jugador 2 pulsa Ready.
+- Los jugadores no aparecen pegados en los puntos de inicio (también con `Log=0`).
+- Mapa ampliado (F1) a 16:9 y con los iconos en su sitio.
 
 Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
@@ -50,6 +56,8 @@ Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
    Nivel=level01a      ; la misma misión en los dos
    ReaparicionObjetos=1 ; los objetos del mapa reaparecen al rato (0 = como en la campaña)
    TiempoReaparicion=50 ; cuánto tardan, en % del tiempo del multijugador (100 = original)
+   MusicaCampana=1      ; música dinámica de la campaña (0 = como en el multijugador)
+   SonidoAvisos=0       ; 1 = los avisos de bajas suenan y cortan la música, como en el multijugador
    ```
    Los códigos van de `level01a` (Karlshorst, la primera misión) a `level08d`. Con `Log=1`, el registro lista todas las misiones en el orden de la campaña.
 2. El anfitrión crea una partida **Deathmatch** (LAN, o Internet a través de la VPN). El plugin la convierte en "Coop Networked Game" con la misión elegida.
@@ -72,6 +80,7 @@ En `SniperElite.Coop.ini`, la sección `[HUD]` se usa en la campaña y `[HUDOnli
 - `CamuflajeTextoX/CamuflajeTextoY`: posición del texto del % de camuflaje.
 - `Elementos` / `Subelementos`: ajustes por elemento (`vtabla:dx:dy`, o `vtabla@vtablaPadre:dx:dy`); un `dy` grande oculta el elemento.
 - `MinimapaCampana=1` (solo en `[HUD]`): minimapa también en la campaña.
+- `MapaGrandeX/MapaGrandeY` y `MapaGrandeIconosX/MapaGrandeIconosY` (solo en `[HUDOnline]`): tamaño de la imagen del mapa ampliado (F1; `1.78` la deja en 16:9) y desplazamiento de sus iconos.
 
 Valores probados en 1920×1080 con un arreglo de pantalla ancha (en `[HUDOnline]`; en `[HUD]` lo mismo pero `ArmaY=0.06` y `709ac8:0:5` añadido a `Subelementos` para ocultar el icono de red):
 
@@ -83,9 +92,15 @@ BrujulaY=0.019
 ArmaX=0.088
 ArmaY=0.135
 TextoEscalaX=0.75
-Elementos=709f28:0:5,709f6c:0.09:-0.02,70989c:0.092:0.053,709f9c:0:0.05,709a5c:0.042:0
-Subelementos=70a160:0.125:0,70a19c:0.125:0,70a1d8:0.125:0,70a214:0.125:0,709ee0@709a5c:1.1:0
+Elementos=709f28:0:5,709f6c:0.09:-0.02,70989c:0.092:0.053,709f9c:0:0.05,709a5c:-0.18:0.17
+Subelementos=70a160:0.125:0,70a19c:0.125:0,70a1d8:0.125:0,70a214:0.125:0,709ee0@709a5c:0.97:0
+MapaGrandeX=1.78
+MapaGrandeY=1
+MapaGrandeIconosX=-0.07
+MapaGrandeIconosY=0
 ```
+
+En `[HUD]` (campaña) la lista de objetos recogidos va con `709a5c:0.042:0` y `709ee0@709a5c:1.1:0`: en el online el juego la coloca en otro sitio.
 
 ## Compilar
 
