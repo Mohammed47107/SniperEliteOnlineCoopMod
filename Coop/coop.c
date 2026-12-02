@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp137"
+#define COOP_VERSION "1.3-exp138"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -75,6 +75,9 @@ static float g_hudTextScale = 1.f;
  * (0x70a250 dentro del minimapa 0x70a2dc a pantalla completa). Es cuadrada (810 x 810) y con pantalla
  * ancha los iconos se reparten en el ancho 4:3: 1,78 la deja en 16:9. */
 static float g_bigMapSX = 1.f, g_bigMapSY = 1.f;
+/* exp138: [HUDOnline] MapaGrandeIconosX / MapaGrandeIconosY: desplazamiento (unidades del minimapa)
+ * de los iconos del mapa ampliado, ademas de los de Subelementos (pensados para el minimapa pequeno) */
+static float g_bigIconDX = 0.f, g_bigIconDY = 0.f;
 /* exp110: los ajustes del HUD se leen de [HUDOnline] en el coop en red y de [HUD] en lo demas
  * (campana): el juego coloca el HUD distinto en cada caso */
 static const char *g_hudSec = "HUD";
@@ -2692,6 +2695,9 @@ static void __fastcall hkHudLay(BYTE *e, void *unused)
         for (k = 0; k < g_hudSubN; k++)
             if (g_hudSub[k].vt == *(DWORD *)e && (!g_hudSub[k].pvt || g_hudSub[k].pvt == *(DWORD *)par)) { dx += g_hudSub[k].dx; dy += g_hudSub[k].dy; }
     }
+    /* exp138: iconos del mapa ampliado (hijos del minimapa a pantalla completa, salvo la imagen) */
+    if (par && *(DWORD *)par == 0x70a2dc && *(DWORD *)e != 0x70a250 && *(float *)(par + 0x30) > 1000.f &&
+        *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) { dx += g_bigIconDX; dy += g_bigIconDY; }
     if (*(DWORD *)e == 0x70a250 && par && *(DWORD *)par == 0x70a2dc && *(float *)(par + 0x30) > 1000.f &&
         *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET &&
         (g_bigMapSX != 1.f || g_bigMapSY != 1.f)) {
@@ -2729,6 +2735,23 @@ static void __fastcall hkHudLay(BYTE *e, void *unused)
             logf_("minimapa: %08lx %p relativo (%.3f, %.3f) tamano (%.3f, %.3f) | +28 (%.3f, %.3f, %.3f, %.3f) +38 (%.3f, %.3f, %.3f, %.3f)",
                   *(DWORD *)e, e, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
                   *(float *)(e + 0x38), *(float *)(e + 0x3c), *(float *)(e + 0x40), *(float *)(e + 0x44));
+        }
+    }
+    /* exp138: al abrir el mapa ampliado, foto de sus hijos (vtabla, relativo y absoluto) */
+    if (g_log && par && *(DWORD *)par == 0x70a2dc) {
+        static BYTE *wasPar; static int big; static DWORD until; static void *seen[64]; static int ns, shots;
+        int nowBig = *(float *)(par + 0x30) > 1000.f;
+        if (nowBig && (!big || wasPar != par) && shots < 6) { until = GetTickCount() + 400; ns = 0; shots++; logf_("=== mapa ampliado abierto ==="); }
+        big = nowBig; wasPar = par;
+        if (nowBig && GetTickCount() < until) {
+            int q;
+            for (q = 0; q < ns && seen[q] != e; q++) ;
+            if (q == ns && ns < 64) {
+                float *ab = (float *)(e + 0x28);
+                seen[ns++] = e;
+                logf_("  hijo %08lx %p visible %d relativo (%.3f, %.3f) tamano (%.3f, %.3f) pantalla (%.1f, %.1f) tamano (%.1f, %.1f)",
+                      *(DWORD *)e, e, e[0x14], l[0], l[1], l[2], l[3], ab[0], ab[1], ab[2], ab[3]);
+            }
         }
     }
     /* exp112: posicion final de los textos 0x709ee0 que no son de la lista de objetos recogidos
@@ -2792,6 +2815,10 @@ static DWORD WINAPI key_thread(LPVOID p)
                         float x = on ? ini_float("HUDOnline", "MapaGrandeX", 1.78f) : 1.f, y = on ? ini_float("HUDOnline", "MapaGrandeY", 1.f) : 1.f;
                         if (x > 0.2f && x < 4.f && y > 0.2f && y < 4.f && (x != g_bigMapSX || y != g_bigMapSY)) {
                             g_bigMapSX = x; g_bigMapSY = y; logf_("HUD: mapa ampliado escala %.3f x %.3f", x, y);
+                        }
+                        x = on ? ini_float("HUDOnline", "MapaGrandeIconosX", 0.f) : 0.f; y = on ? ini_float("HUDOnline", "MapaGrandeIconosY", 0.f) : 0.f;
+                        if (x > -1.f && x < 1.f && y > -1.f && y < 1.f && (x != g_bigIconDX || y != g_bigIconDY)) {
+                            g_bigIconDX = x; g_bigIconDY = y; logf_("HUD: iconos del mapa ampliado desplazados (%.3f, %.3f)", x, y);
                         }
                     }
                     hud_parse_elems();
