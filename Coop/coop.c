@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp152"
+#define COOP_VERSION "1.3-exp153"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -634,6 +634,21 @@ static void __fastcall srv_dead_upd(void *self)
               ((char (__cdecl *)(void))0x616180)() != 0,
               ((char (__cdecl *)(DWORD))0x60d6f0)(*(DWORD *)(a + 8)) != 0,
               ((char (__cdecl *)(void *))0x61ccd0)(self) != 0);
+    }
+}
+/* exp153: en el servidor el personaje no pasa de "muriendo" (3, 0x56f050): reaparece de ahi con el
+ * disparo (+0x23c) pasado 1 s, o solo a los 15 s (0x70d03c). Tambien se le da el disparo. */
+static void __fastcall srv_dying_upd(void *self)
+{
+    static DWORD lastLog;
+    int on = auto_resp_on(self);
+    if (on) *((BYTE *)self + 0x23c) = 1;
+    ((void (__fastcall *)(void *))0x56f050)(self);
+    if (on && g_log && GetTickCount() - lastLog > 500) {
+        BYTE *a = (BYTE *)self;
+        lastLog = GetTickCount();
+        logf_("reaparicion automatica (muriendo): personaje %p estado %d, disparo %d, %.2f s", self,
+              *(int *)(a + 0x2e0), a[0x23c], *(float *)(a + 0x2d0));
     }
 }
 /* exp152: la orden del jugador (0x56e420, desde 0x570ae8 y 0x571345) vuelve a poner +0x23c con su
@@ -3449,6 +3464,12 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     *(DWORD *)(j + 1) = (DWORD)srv_dead_upd - (DWORD)(j + 5);
                     VirtualProtect(j, 5, old, &old);
                 } else logf_("ERROR: salto inesperado en 005711f6 (reaparicion automatica)");
+                j = (BYTE *)0x5711f1;   /* estado 3: jmp 0x56f050 */
+                if (!IsBadReadPtr(j, 5) && j[0] == 0xE9 && (DWORD)(j + 5) + *(DWORD *)(j + 1) == 0x56f050) {
+                    VirtualProtect(j, 5, PAGE_EXECUTE_READWRITE, &old);
+                    *(DWORD *)(j + 1) = (DWORD)srv_dying_upd - (DWORD)(j + 5);
+                    VirtualProtect(j, 5, old, &old);
+                } else logf_("ERROR: salto inesperado en 005711f1 (reaparicion automatica)");
                 patch_call_to(0x570ae8, 0x56e420, (void *)srv_apply_dead);
                 patch_call_to(0x571345, 0x56e420, (void *)srv_apply_dead);
             }
