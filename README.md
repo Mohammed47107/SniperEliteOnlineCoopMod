@@ -11,7 +11,7 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 ## Qué funciona (alpha)
 
 - La partida LAN aparece en la lista, el segundo jugador se une y la misión de campaña carga en los dos PC.
-- Por Internet sin VPN (experimental, sin probar aún): el anfitrión abre el puerto UDP 3658 y el que se une pone su IP en `IPHost`.
+- Por Internet sin VPN: el anfitrión abre el puerto UDP 3658 y el que se une pone su IP en `IPHost` (probado entre dos casas).
 - Los jugadores aparecen y reaparecen en los puntos de inicio de la misión, como en la campaña.
 - Equipo inicial de la campaña según la misión (G43 → SVT → Nagant), con munición, pistola, granadas, botiquines y binoculares.
 - Reanimar al compañero.
