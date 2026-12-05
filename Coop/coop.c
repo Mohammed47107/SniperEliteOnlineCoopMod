@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp147"
+#define COOP_VERSION "1.3-exp148"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -670,52 +670,53 @@ static char __cdecl spawn_isnet(void)
  * devuelve lo que le queda a la ronda (0 sin limite de tiempo: las tres manecillas en las 12); en la
  * campana, el tiempo de mision (0x7e2e50 = reloj 0x76833c - inicio 0x7e2e54). Solo en el coop en red,
  * y solo para el HUD: los otros que usan 0x607ba0 (0x608951, 0x610213) siguen igual.
- * exp146: cada mision empieza a una hora propia (Supply Raid ~7:17): al cargar el nivel, 0x606d70 lee
- * el estado guardado del nivel y pone el tiempo de mision en esa hora. En red el inicio de la ronda lo
- * vuelve a 0; se guarda esa hora (g_todStart) y se suma. El reloj 0x76833c vuelve a 0 en cada nivel:
- * si en un nivel no se leyo hora, g_todStart vuelve a 0. */
-static float g_todStart;
-static int g_todFresh;
-static float g_todLastClock;
-typedef void (__cdecl *PFN_LVLSTATE)(void *);
-static PFN_LVLSTATE oLvlState;
-static void __cdecl hkLvlState(void *pp)
+ * exp148: en la campana cada mision empieza a una hora propia (llega unos segundos despues de cargar,
+ * con los mensajes de tiempo del servidor 0x8030-0x8032; en red no llega). Se suma la hora medida en la
+ * campana (exp147, tabla en PENDIENTES-ONLINE.md) segun la mision actual (0x757530). */
+static const struct { const char *lvl; float t; } g_levelTod[] = {
+    {"level01a", 0.f},     {"level02b", 26241.3f}, {"level02d", 41180.9f}, {"level02e", 21613.2f},
+    {"level03a", 43927.4f}, {"level03b", 46163.7f}, {"level03c", 49363.8f}, {"level03d", 58799.1f},
+    {"level03e", 60016.7f}, {"level01b", 7988.9f},  {"level04a", 38062.1f}, {"level04b", 54191.0f},
+    {"level04c", 7481.1f},  {"level05a", 48967.2f}, {"level05b", 52067.3f}, {"level05c", 54380.8f},
+    {"level05d", 55814.6f}, {"level05e", 65583.4f}, {"level05f", 68106.5f}, {"level06a", 3598.0f},
+    {"level06b", 51294.1f}, {"level06c", 53090.1f}, {"level06d", 57815.3f}, {"level06e", 72872.4f},
+    {"level08a", 62500.7f}, {"level08b", 65551.9f}, {"level08d", 69919.4f}, {"level02a", 23740.8f},
+};
+static float level_tod(void)
 {
-    DWORD before = *(DWORD *)0x7e2e54;
-    oLvlState(pp);
-    if (*(DWORD *)0x7e2e54 == before) return;   /* no traia estado (sale antes sin tocar el reloj) */
-    g_todStart = *(float *)0x7e2e50;
-    if (g_todStart < 0.f || g_todStart > 86400.f) g_todStart = 0.f;
-    g_todFresh = 1;
-    {   /* exp147: con el nombre del nivel (mision actual 0x757530, tabla 0x757538), para recorrer la campana */
-        long cur = *(long *)0x757530;
-        const char *nm = cur >= 0 && cur < 64 ? *(const char **)(0x757538 + cur * 40) : NULL;
-        if (nm && IsBadReadPtr(nm, 4)) nm = NULL;
-        logf_("reloj: hora de inicio del nivel %s (mision %ld): %.1f s = %02d:%02d:%02d, modo %lu", nm ? nm : "?", cur,
-              g_todStart, (int)g_todStart / 3600, (int)g_todStart / 60 % 60, (int)g_todStart % 60, *(DWORD *)ADDR_MODE_CURRENT);
-    }
+    long cur = *(long *)0x757530;
+    const char *nm;
+    int i;
+    if (cur < 0 || cur >= 64) return 0.f;
+    nm = *(const char **)(0x757538 + cur * 40);
+    if (!nm || IsBadReadPtr(nm, 4)) return 0.f;
+    for (i = 0; i < (int)(sizeof g_levelTod / sizeof g_levelTod[0]); i++)
+        if (!_stricmp(nm, g_levelTod[i].lvl)) return g_levelTod[i].t;
+    return 0.f;
 }
 static float __cdecl hud_clock_time(void)
 {
     static DWORD lastLog;
-    float t, clk = *(float *)0x76833c;
+    float t;
     int net = g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
-    if (clk < g_todLastClock) {         /* nivel nuevo */
-        if (!g_todFresh) g_todStart = 0.f;
-        g_todFresh = 0;
-    }
-    g_todLastClock = clk;
     if (net) {
         t = *(float *)0x7e2e50;
         if (t < 0.f) t = 0.f;
-        if (g_todStart > 0.f && t < g_todStart - 5.f) t += g_todStart;   /* el inicio de la ronda lo puso a 0 */
+        t += level_tod();
     } else t = ((float (__cdecl *)(void))0x607ba0)();
-    if (g_log && GetTickCount() - lastLog > 5000) {
+    if (g_log && GetTickCount() - lastLog > 30000) {
         lastLog = GetTickCount();
-        logf_("reloj: modo %lu, hora %.1f s (mision 0x7e2e50 %.1f, reloj 0x76833c %.1f, inicio del nivel %.1f)",
-              *(DWORD *)ADDR_MODE_CURRENT, t, *(float *)0x7e2e50, clk, g_todStart);
+        logf_("reloj: modo %lu, mision %ld, hora %.1f s = %02d:%02d:%02d", *(DWORD *)ADDR_MODE_CURRENT,
+              *(long *)0x757530, t, (int)t / 3600 % 24, (int)t / 60 % 60, (int)t % 60);
     }
     return t;
+}
+/* exp148: en red el reloj parpadea si a la ronda le quedan menos de 30 s (0x50504e: limite de tiempo
+ * 0x60dca0 y partida en red -> bandera +0x98 del reloj). Solo visual; en el coop en red, como en la campana. */
+static char __cdecl clock_blink_isnet(void)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) return 0;
+    return ((char (__cdecl *)(void))0x60d650)();
 }
 static void patch_call_to(DWORD at, DWORD expect, void *fn)
 {
@@ -3345,11 +3346,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
             oHudLay = (PFN_HUDLAY)detour(0x5020c0, (void *)hkHudLay, 6, eH);
             patch_call_to(0x50e02f, 0x60d650, (void *)minimap_isnet);
             patch_call_to(0x505016, 0x607ba0, (void *)hud_clock_time);   /* exp144: reloj de la brujula */
-            {   /* exp146: hora de inicio de cada nivel (estado guardado del nivel) */
-                static const BYTE eL[] = {0x83, 0xec, 0x5c, 0xa1, 0xd0, 0x30, 0x76, 0x00};
-                oLvlState = (PFN_LVLSTATE)detour(0x606d70, (void *)hkLvlState, 8, eL);
-                if (!oLvlState) logf_("ERROR: no se pudo enganchar 0x606d70 (hora de inicio del nivel)");
-            }
+            patch_call_to(0x50504e, 0x60d650, (void *)clock_blink_isnet);   /* exp148: sin parpadeo del reloj */
             {
                 void **vt = (void **)0x709f6c;
                 DWORD old;
