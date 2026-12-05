@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp151"
+#define COOP_VERSION "1.3-exp152"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -614,12 +614,35 @@ static int auto_resp_find(void *a)
         }
     return -1;
 }
+static int auto_resp_on(void *a)
+{
+    return g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && a && auto_resp_find(a) >= 0 &&
+           !IsBadReadPtr((BYTE *)a + 0x2e0, 4);
+}
 static void __fastcall srv_dead_upd(void *self)
 {
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && auto_resp_find(self) >= 0 &&
-        !IsBadWritePtr((BYTE *)self + 0x23c, 1))
-        *((BYTE *)self + 0x23c) = 1;
+    static DWORD lastLog;
+    int on = auto_resp_on(self);
+    if (on) *((BYTE *)self + 0x23c) = 1;
     ((void (__fastcall *)(void *))0x56f1b0)(self);
+    /* exp152: diagnostico de las condiciones de 0x56f1b0 (disparo, tiempo muerto, jugador, sitio libre) */
+    if (on && g_log && GetTickCount() - lastLog > 500) {
+        BYTE *a = (BYTE *)self;
+        lastLog = GetTickCount();
+        logf_("reaparicion automatica: personaje %p estado %d, disparo %d, muerto %.2f s, red %d, jugador %d, sitio %d",
+              self, *(int *)(a + 0x2e0), a[0x23c], *(float *)(a + 0x2d0),
+              ((char (__cdecl *)(void))0x616180)() != 0,
+              ((char (__cdecl *)(DWORD))0x60d6f0)(*(DWORD *)(a + 8)) != 0,
+              ((char (__cdecl *)(void *))0x61ccd0)(self) != 0);
+    }
+}
+/* exp152: la orden del jugador (0x56e420, desde 0x570ae8 y 0x571345) vuelve a poner +0x23c con su
+ * bit 0 en cada orden: a los marcados se les pone el disparo en la orden misma mientras estan muertos */
+static void __fastcall srv_apply_dead(void *self, void *unused, BYTE *cmd)
+{
+    if (cmd && auto_resp_on(self) && *(int *)((BYTE *)self + 0x2e0) >= 3 && !IsBadWritePtr(cmd + 0x0c, 4))
+        *(DWORD *)(cmd + 0x0c) |= 1;
+    ((void (__fastcall *)(void *, void *, BYTE *))0x56e420)(self, unused, cmd);
 }
 static void __fastcall hkAState(void *self, void *unused, int st)
 {
@@ -3426,6 +3449,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     *(DWORD *)(j + 1) = (DWORD)srv_dead_upd - (DWORD)(j + 5);
                     VirtualProtect(j, 5, old, &old);
                 } else logf_("ERROR: salto inesperado en 005711f6 (reaparicion automatica)");
+                patch_call_to(0x570ae8, 0x56e420, (void *)srv_apply_dead);
+                patch_call_to(0x571345, 0x56e420, (void *)srv_apply_dead);
             }
             {
                 void **vt = (void **)0x709f6c;
