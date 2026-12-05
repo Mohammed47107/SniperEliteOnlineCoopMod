@@ -113,23 +113,23 @@ Orden de la campaña (campo "siguiente" de la tabla de misiones 0x757538) y hora
 | | Exfiltrate the Square | level03e | 16:40:16 |
 | Karlshorst Reprise | Destroy Fuel Dump | level01b | 02:13:08 |
 | The Scientists | Secure U-Bahn Station | level04a | 10:34:22 |
-| | Prevent Reinforcement | level04b | |
-| | Anhalter Station | level04c | |
-| Raid on Nordsig | Via the U-Bahn | level05a | |
-| | Approach to Nordsig | level05b | |
-| | Eliminate Guardpost | level05c | |
-| | Nordsig HW Plant | level05d | |
-| | Assist OSS Team | level05e | |
-| | Exfiltrate Nordsig | level05f | |
-| Recover the V2 Tech | Cut Communications | level06a | |
-| | Destroy Ammo Dump | level06b | |
-| | Disable Katyushas | level06c | |
-| | Holzmarkt Train Yard | level06d | |
-| | The Schloss | level06e | |
-| Escape from Berlin | Extract the Pilot | level08a | |
-| | Journey to Tempelhof | level08b | |
-| | Tempelhof Airport | level08d | |
-| Secret Mission (truco Reb00) | The Safe House | level02a | |
+| | Prevent Reinforcement | level04b | 15:03:11 |
+| | Anhalter Station | level04c | 02:04:41 |
+| Raid on Nordsig | Via the U-Bahn | level05a | (repetir: se salió antes del salto) |
+| | Approach to Nordsig | level05b | 14:27:47 |
+| | Eliminate Guardpost | level05c | 15:06:20 |
+| | Nordsig HW Plant | level05d | 15:30:14 |
+| | Assist OSS Team | level05e | 18:13:03 |
+| | Exfiltrate Nordsig | level05f | 18:55:06 |
+| Recover the V2 Tech | Cut Communications | level06a | (repetir: se salió antes del salto) |
+| | Destroy Ammo Dump | level06b | 14:14:54 |
+| | Disable Katyushas | level06c | 14:44:50 |
+| | Holzmarkt Train Yard | level06d | 16:03:35 |
+| | The Schloss | level06e | 20:14:32 |
+| Escape from Berlin | Extract the Pilot | level08a | (repetir: se salió antes del salto) |
+| | Journey to Tempelhof | level08b | 18:12:31 |
+| | Tempelhof Airport | level08d | 19:25:19 |
+| Secret Mission (truco Reb00) | The Safe House | level02a | 06:35:40 |
 
 level02c, level07a-c y level08c están en la tabla pero no forman parte de la campaña.
 
