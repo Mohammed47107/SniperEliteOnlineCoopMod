@@ -14,6 +14,8 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Por Internet sin VPN: el anfitrión abre el puerto UDP 3658 y el que se une pone su IP en `IPHost` (probado entre dos casas).
 - Los jugadores aparecen y reaparecen en los puntos de inicio de la misión, como en la campaña.
 - Equipo inicial de la campaña según la misión (G43 → SVT → Nagant), con munición, pistola, granadas, botiquines y binoculares.
+- El equipo se conserva entre misiones de la misma operación, como en la campaña. Al fallar, se reinicia con el equipo con el que se empezó. Al reaparecer tras morir se vuelve con lo que se llevaba.
+- Sin la pantalla "Objectives / Click Ready": el Ready se manda solo y al empezar cada nivel se reaparece sin hacer clic (el aviso de reaparecer todavía se ve unos segundos).
 - Reanimar al compañero.
 - NPC, cinemáticas y bombas de tiempo de la misión. Se pueden completar enteras Karlshorst, Supply Raid y Nordsig HW Plant.
 - Contador de puntos coop.
@@ -23,13 +25,13 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Los objetos del mapa (munición, botiquines...) reaparecen al rato de recogerlos, como en el multijugador.
 - Más de 2 jugadores (probado con 3 y 4).
 - Objetivos como en la campaña: la brújula apunta al objetivo activo, Tab abre el mapa de Inteligencia (objetivos, descripción y posición de los jugadores) y los objetivos cumplidos se marcan para todos.
-- HUD de la campaña en online: indicador de camuflaje (0-75 %), monitor de pulsaciones solo en la mira, números de la lista de objetos recogidos y de la rueda de objetos.
+- HUD de la campaña en online: indicador de camuflaje (0-75 %, cambia según lo oculto que estés), reloj de la brújula con la hora de cada misión, monitor de pulsaciones solo en la mira, números de la lista de objetos recogidos y de la rueda de objetos.
 - Minimapa también en la campaña (opcional) y HUD ajustable para pantalla ancha (ver más abajo).
 - Cargar cadáveres y heridos vivos al hombro y soltarlos (todavía con animaciones raras; el compañero de Karlshorst solo se suelta en la cinemática).
 - Música dinámica de la campaña (ambiente, combate y siguiente tema): ya no se queda en silencio al acabar el primer tema.
 - Los avisos de bajas y bonificaciones ("Silent Kill!", "Long Range Head Shot!"...) se ven como en la campaña, sin sonido y sin cortar la música.
 - Pasar de misión sin que el anfitrión eche al jugador 2 mientras carga ("client not in game").
-- Intro de la misión para todos: el anfitrión la vuelve a lanzar desde el principio cuando el jugador 2 pulsa Ready.
+- Intro de la misión para todos: el anfitrión la vuelve a lanzar desde el principio cuando entra el jugador 2.
 - Los jugadores no aparecen pegados en los puntos de inicio (también con `Log=0`).
 - Mapa ampliado (F1) a 16:9 y con los iconos en su sitio.
 
