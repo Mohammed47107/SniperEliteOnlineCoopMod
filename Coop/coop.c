@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp144"
+#define COOP_VERSION "1.3-exp146"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -669,14 +669,48 @@ static char __cdecl spawn_isnet(void)
 /* exp144: reloj de la brujula (manecillas HH:MM:SS). El HUD (0x505016) pide la hora a 0x607ba0: en red
  * devuelve lo que le queda a la ronda (0 sin limite de tiempo: las tres manecillas en las 12); en la
  * campana, el tiempo de mision (0x7e2e50 = reloj 0x76833c - inicio 0x7e2e54). Solo en el coop en red,
- * y solo para el HUD: los otros que usan 0x607ba0 (0x608951, 0x610213) siguen igual. */
+ * y solo para el HUD: los otros que usan 0x607ba0 (0x608951, 0x610213) siguen igual.
+ * exp146: cada mision empieza a una hora propia (Supply Raid ~7:17): al cargar el nivel, 0x606d70 lee
+ * el estado guardado del nivel y pone el tiempo de mision en esa hora. En red el inicio de la ronda lo
+ * vuelve a 0; se guarda esa hora (g_todStart) y se suma. El reloj 0x76833c vuelve a 0 en cada nivel:
+ * si en un nivel no se leyo hora, g_todStart vuelve a 0. */
+static float g_todStart;
+static int g_todFresh;
+static float g_todLastClock;
+typedef void (__cdecl *PFN_LVLSTATE)(void *);
+static PFN_LVLSTATE oLvlState;
+static void __cdecl hkLvlState(void *pp)
+{
+    DWORD before = *(DWORD *)0x7e2e54;
+    oLvlState(pp);
+    if (*(DWORD *)0x7e2e54 == before) return;   /* no traia estado (sale antes sin tocar el reloj) */
+    g_todStart = *(float *)0x7e2e50;
+    if (g_todStart < 0.f || g_todStart > 86400.f) g_todStart = 0.f;
+    g_todFresh = 1;
+    logf_("reloj: hora de inicio del nivel %.1f s (%02d:%02d:%02d), modo %lu", g_todStart, (int)g_todStart / 3600,
+          (int)g_todStart / 60 % 60, (int)g_todStart % 60, *(DWORD *)ADDR_MODE_CURRENT);
+}
 static float __cdecl hud_clock_time(void)
 {
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
-        float t = *(float *)0x7e2e50;
-        return t > 0.f ? t : 0.f;
+    static DWORD lastLog;
+    float t, clk = *(float *)0x76833c;
+    int net = g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET;
+    if (clk < g_todLastClock) {         /* nivel nuevo */
+        if (!g_todFresh) g_todStart = 0.f;
+        g_todFresh = 0;
     }
-    return ((float (__cdecl *)(void))0x607ba0)();
+    g_todLastClock = clk;
+    if (net) {
+        t = *(float *)0x7e2e50;
+        if (t < 0.f) t = 0.f;
+        if (g_todStart > 0.f && t < g_todStart - 5.f) t += g_todStart;   /* el inicio de la ronda lo puso a 0 */
+    } else t = ((float (__cdecl *)(void))0x607ba0)();
+    if (g_log && GetTickCount() - lastLog > 5000) {
+        lastLog = GetTickCount();
+        logf_("reloj: modo %lu, hora %.1f s (mision 0x7e2e50 %.1f, reloj 0x76833c %.1f, inicio del nivel %.1f)",
+              *(DWORD *)ADDR_MODE_CURRENT, t, *(float *)0x7e2e50, clk, g_todStart);
+    }
+    return t;
 }
 static void patch_call_to(DWORD at, DWORD expect, void *fn)
 {
@@ -3306,6 +3340,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
             oHudLay = (PFN_HUDLAY)detour(0x5020c0, (void *)hkHudLay, 6, eH);
             patch_call_to(0x50e02f, 0x60d650, (void *)minimap_isnet);
             patch_call_to(0x505016, 0x607ba0, (void *)hud_clock_time);   /* exp144: reloj de la brujula */
+            {   /* exp146: hora de inicio de cada nivel (estado guardado del nivel) */
+                static const BYTE eL[] = {0x83, 0xec, 0x5c, 0xa1, 0xd0, 0x30, 0x76, 0x00};
+                oLvlState = (PFN_LVLSTATE)detour(0x606d70, (void *)hkLvlState, 8, eL);
+                if (!oLvlState) logf_("ERROR: no se pudo enganchar 0x606d70 (hora de inicio del nivel)");
+            }
             {
                 void **vt = (void **)0x709f6c;
                 DWORD old;
