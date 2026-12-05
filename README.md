@@ -11,6 +11,7 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 ## Qué funciona (alpha)
 
 - La partida LAN aparece en la lista, el segundo jugador se une y la misión de campaña carga en los dos PC.
+- Por Internet sin VPN (experimental, sin probar aún): el anfitrión abre el puerto UDP 3658 y el que se une pone su IP en `IPHost`.
 - Los jugadores aparecen y reaparecen en los puntos de inicio de la misión, como en la campaña.
 - Equipo inicial de la campaña según la misión (G43 → SVT → Nagant), con munición, pistola, granadas, botiquines y binoculares.
 - Reanimar al compañero.
@@ -39,7 +40,7 @@ Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 - Sniper Elite de Steam (`SniperElite.exe` original). El plugin comprueba los bytes antes de tocar nada.
 - [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) como `dinput8.dll` en la carpeta del juego.
 - Los dos jugadores con la misma versión del plugin.
-- Para jugar por Internet: una VPN tipo LAN (Radmin VPN, ZeroTier...). GameSpy cerró en 2014; el plugin redirige `*.gamespy.com` para que la búsqueda de partidas LAN vuelva a funcionar.
+- Para jugar por Internet: abrir el puerto UDP 3658 en el router del anfitrión y poner su IP en `IPHost` (ver [Por Internet sin VPN](#por-internet-sin-vpn)), o una VPN tipo LAN (Radmin VPN, ZeroTier...). GameSpy cerró en 2014; el plugin redirige `*.gamespy.com` para que la búsqueda de partidas LAN vuelva a funcionar.
 
 ## Instalación
 
@@ -60,9 +61,26 @@ Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
    SonidoAvisos=0       ; 1 = los avisos de bajas suenan y cortan la música, como en el multijugador
    ```
    Los códigos van de `level01a` (Karlshorst, la primera misión) a `level08d`. Con `Log=1`, el registro lista todas las misiones en el orden de la campaña.
-2. El anfitrión crea una partida **Deathmatch** (LAN, o Internet a través de la VPN). El plugin la convierte en "Coop Networked Game" con la misión elegida.
+2. El anfitrión crea una partida **Deathmatch** (LAN; también por Internet con `IPHost` o una VPN). El plugin la convierte en "Coop Networked Game" con la misión elegida.
 3. El otro jugador busca la partida en LAN y se une.
 4. Los dos pulsan Ready.
+
+### Por Internet sin VPN
+
+La búsqueda LAN del juego solo llega a la red local. Con `IPHost`, el plugin del que se une manda esa misma búsqueda también a la IP del anfitrión, y su partida aparece en la lista LAN como si estuviera en casa.
+
+- **Anfitrión:** redirige el puerto **UDP 3658** del router a su PC y permítelo en el Firewall de Windows. Comparte su IP pública (la de una página tipo "cuál es mi IP"). No funciona si su proveedor usa CGNAT (la IP WAN del router no coincide con la pública).
+- **El que se une:** en `[Online]`, `IPHost=` con la IP pública del anfitrión (también vale un nombre de DNS dinámico; `:puerto` si no es el 3658). No necesita abrir puertos.
+
+Regla del Firewall de Windows para el anfitrión (PowerShell como administrador), creada desactivada para abrirla solo cuando se juega:
+
+```powershell
+New-NetFirewallRule -DisplayName "Sniper Elite coop (UDP 3658)" -Direction Inbound -Protocol UDP -LocalPort 3658 -Program "<carpeta del juego>\SniperElite.exe" -Action Allow -Enabled False
+Enable-NetFirewallRule -DisplayName "Sniper Elite coop (UDP 3658)"    # antes de jugar
+Disable-NetFirewallRule -DisplayName "Sniper Elite coop (UDP 3658)"   # al terminar
+```
+
+Con `Log=1`, `SniperElite.Coop.log` del que se une muestra `red: busqueda tambien a IPHost ...` y, si el anfitrión responde, `red: recibido ... desde <su IP>:3658`.
 
 Teclas de prueba:
 - **F11**: suicidio del jugador de esa ventana, por si se queda trabado. No lo hagan los dos a la vez: si mueren los dos, la misión termina.
