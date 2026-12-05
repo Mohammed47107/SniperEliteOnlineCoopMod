@@ -98,7 +98,7 @@ Lo demás (animaciones, HUD, detalles de música, cámara de bala...) es pulido:
 
 ### Misiones de la campaña
 
-Orden de la campaña (campo "siguiente" de la tabla de misiones 0x757538) y hora de inicio del reloj de la brújula, medida en la campaña con exp147 (vacío = falta medir).
+Orden de la campaña (campo "siguiente" de la tabla de misiones 0x757538) y hora de inicio del reloj de la brújula, medida en la campaña con exp147.
 
 | Operación | Misión | Nivel | Hora de inicio |
 |---|---|---|---|
@@ -115,18 +115,18 @@ Orden de la campaña (campo "siguiente" de la tabla de misiones 0x757538) y hora
 | The Scientists | Secure U-Bahn Station | level04a | 10:34:22 |
 | | Prevent Reinforcement | level04b | 15:03:11 |
 | | Anhalter Station | level04c | 02:04:41 |
-| Raid on Nordsig | Via the U-Bahn | level05a | (repetir: se salió antes del salto) |
+| Raid on Nordsig | Via the U-Bahn | level05a | 13:36:07 |
 | | Approach to Nordsig | level05b | 14:27:47 |
 | | Eliminate Guardpost | level05c | 15:06:20 |
 | | Nordsig HW Plant | level05d | 15:30:14 |
 | | Assist OSS Team | level05e | 18:13:03 |
 | | Exfiltrate Nordsig | level05f | 18:55:06 |
-| Recover the V2 Tech | Cut Communications | level06a | (repetir: se salió antes del salto) |
+| Recover the V2 Tech | Cut Communications | level06a | 00:59:58 |
 | | Destroy Ammo Dump | level06b | 14:14:54 |
 | | Disable Katyushas | level06c | 14:44:50 |
 | | Holzmarkt Train Yard | level06d | 16:03:35 |
 | | The Schloss | level06e | 20:14:32 |
-| Escape from Berlin | Extract the Pilot | level08a | (repetir: se salió antes del salto) |
+| Escape from Berlin | Extract the Pilot | level08a | 17:21:40 |
 | | Journey to Tempelhof | level08b | 18:12:31 |
 | | Tempelhof Airport | level08d | 19:25:19 |
 | Secret Mission (truco Reb00) | The Safe House | level02a | 06:35:40 |
