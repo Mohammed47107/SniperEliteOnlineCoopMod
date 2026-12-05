@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp141"
+#define COOP_VERSION "1.3-exp142"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -56,6 +56,7 @@ static void msghide_parse(const char *v);   /* [Online] AvisosOcultos */
 static void intro_reset(void);
 static struct { DWORD dst; BYTE d[8]; DWORD t, at; int resent, p2; } g_intro;
 static int  g_msgSound;   /* [Online] SonidoAvisos */
+static char g_hostAddr[128];   /* [Online] IPHost: IP (o nombre) del anfitrion por Internet, sin VPN */
 static int  g_campMusic = 1;   /* [Online] MusicaCampana */
 static int  g_onlineRules = 4;
 /* [HUD] CamuflajeTextoY: altura del texto del % de camuflaje dentro de su recuadro (0x502d7f
@@ -247,6 +248,8 @@ static void write_default_ini(void)
         "MusicaCampana=1     ; 1 = musica dinamica de la campana (ambiente, combate, siguiente tema); 0 = como en el multijugador (solo el tema inicial)\n"
         "SonidoAvisos=0      ; 1 = los avisos de bajas y bonificaciones cambian la musica como en el multijugador (0 = mudos, como en la campana)\n"
         "AvisosOcultos=      ; avisos que no se muestran (tipos en hex, p. ej. 58-62,68-7a: bonificaciones y bajas)\n"
+        "IPHost=             ; solo el que se une por Internet sin VPN: IP publica del anfitrion (o nombre; :puerto si no es 3658).\n"
+        "                    ; Su partida sale en la busqueda LAN. El anfitrion abre el puerto UDP 3658 en su router.\n"
         "\n[Miras]\n"
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
@@ -314,6 +317,11 @@ static void load_config(void)
         msghide_parse(v);
         g_msgSound = GetPrivateProfileIntA("Online", "SonidoAvisos", 0, g_ini);
         g_campMusic = GetPrivateProfileIntA("Online", "MusicaCampana", 1, g_ini);
+        GetPrivateProfileStringA("Online", "IPHost", "", g_hostAddr, sizeof g_hostAddr, g_ini);
+        {   /* quita espacios que hayan quedado al final */
+            char *c = g_hostAddr + strlen(g_hostAddr);
+            while (c > g_hostAddr && (c[-1] == ' ' || c[-1] == '\t')) *--c = 0;
+        }
     }
     if (g_itemRespawnPct < 1 || g_itemRespawnPct > 1000) g_itemRespawnPct = 50;
     for (i = 0; g_p2Actions[i].key; i++) {
@@ -1641,11 +1649,50 @@ static void hexline(char *out, const char *b, int n)
     int i; out[0] = 0;
     for (i = 0; i < n && i < 16; i++) sprintf(out + i * 3, "%02x ", (unsigned char)b[i]);
 }
+/* IP directa: la busqueda LAN manda "fe fd 02..." en broadcast al 3658, y todo lo demas (datos de la
+ * partida, conexion) lo empieza el que se une hacia la IP que respondio. Con [Online] IPHost, ese mismo
+ * paquete se manda tambien a esa IP: el anfitrion sale en la lista LAN aunque este en Internet. */
+static struct sockaddr_in g_hostSa;
+static int g_hostOk, g_hostLogs;
+static DWORD g_hostTry;
+static int host_resolve(void)
+{
+    char name[128], *colon;
+    unsigned long ip;
+    unsigned short port = 3658;
+    if (g_hostOk) return 1;
+    if (!g_hostAddr[0] || (g_hostTry && GetTickCount() - g_hostTry < 10000)) return 0;
+    g_hostTry = GetTickCount();
+    lstrcpynA(name, g_hostAddr, sizeof name);
+    colon = strchr(name, ':');
+    if (colon) { *colon = 0; port = (unsigned short)atoi(colon + 1); if (!port) port = 3658; }
+    ip = inet_addr(name);
+    if (ip == INADDR_NONE) {
+        struct hostent *h = gethostbyname(name);
+        if (!h || !h->h_addr_list[0]) { logf_("red: IPHost '%s' no se pudo resolver", name); return 0; }
+        ip = *(unsigned long *)h->h_addr_list[0];
+    }
+    memset(&g_hostSa, 0, sizeof g_hostSa);
+    g_hostSa.sin_family = AF_INET;
+    g_hostSa.sin_addr.s_addr = ip;
+    g_hostSa.sin_port = htons(port);
+    g_hostOk = 1;
+    logf_("red: IPHost %s -> %s:%u", g_hostAddr, inet_ntoa(g_hostSa.sin_addr), port);
+    return 1;
+}
 static int WINAPI hkSendTo(SOCKET sk, const char *b, int n, int fl, const struct sockaddr *a, int len)
 {
     int r = oSendTo(sk, b, n, fl, a, len);
     unsigned short pt = sa_port(a);
     int bcast = a && ((const struct sockaddr_in *)a)->sin_addr.s_addr == INADDR_BROADCAST;
+    if (bcast && pt == 3658 && g_hostAddr[0] && host_resolve()) {
+        int r2 = oSendTo(sk, b, n, fl, (const struct sockaddr *)&g_hostSa, sizeof g_hostSa);
+        if (g_hostLogs < 20) {
+            g_hostLogs++;
+            logf_("red: busqueda tambien a IPHost %s:%u (%d bytes, r=%d err=%d)", inet_ntoa(g_hostSa.sin_addr),
+                  ntohs(g_hostSa.sin_port), n, r2, r2 < 0 ? WSAGetLastError() : 0);
+        }
+    }
     if (g_log && g_sendLogs < 150 && !(bcast && pt > 3658 && pt < 3758)) {
         char hx[64];
         g_sendLogs++; hexline(hx, b, n);
