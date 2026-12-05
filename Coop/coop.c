@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp154"
+#define COOP_VERSION "1.3-exp155"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -609,6 +609,7 @@ typedef struct { int valid, hand; int n[CARRY_TYPES]; } CarryInv;
 static struct { int state; long mission; CarryInv p[4]; } g_carry;   /* state: 0 nada, 1 armado, 2 activo en este nivel */
 static CarryInv g_lvlStart[4];   /* con que empezo cada jugador este nivel, si fue equipo guardado */
 static int g_lvlStartOk;
+static struct { void *actor; CarryInv inv; DWORD restoreAt; } g_respInv[8];   /* exp155 */
 static void *g_carryWait[8];     /* personajes creados sin equipo, esperando pasar a vivo */
 static const char *mission_name(long m)
 {
@@ -677,6 +678,7 @@ static void carry_mission_end(int ok, long cur, long next)
 static void carry_level_load(void)
 {
     memset(g_carryWait, 0, sizeof g_carryWait);
+    memset(g_respInv, 0, sizeof g_respInv);
     g_lvlStartOk = 0;
     if (g_carry.state == 1) {
         g_carry.state = 2;
@@ -693,6 +695,64 @@ static void __fastcall carry_default_loadout(void *actor)
         if (i < 8) { logf_("equipo: personaje %p creado sin el equipo de la mision (espera el guardado)", actor); return; }
     }
     ((void (__fastcall *)(void *))0x56d4b0)(actor);
+}
+/* exp155: equipo al reaparecer. Mientras cada personaje esta vivo (estado 2, vida > 0) el anfitrion
+ * anota cada segundo lo que lleva; al volver a vivo desde muriendo/muerto/esperando (3/4/5) se le
+ * devuelve, 0,5 s despues, lo que le falte respecto de esa nota (si conservo algo, solo la diferencia). */
+static int resp_slot(void *a, int create)
+{
+    int i, fre = -1;
+    for (i = 0; i < 8; i++) { if (g_respInv[i].actor == a) return i; if (!g_respInv[i].actor && fre < 0) fre = i; }
+    if (create && fre >= 0) { memset(&g_respInv[fre], 0, sizeof g_respInv[fre]); g_respInv[fre].actor = a; return fre; }
+    return -1;
+}
+static float actor_health(void *a)
+{
+    BYTE *b = (BYTE *)a, *v;
+    if (IsBadReadPtr(b, 8)) return 0.f;
+    v = *(BYTE **)(b + 4);
+    if (!v || IsBadReadPtr(v, 12)) return 0.f;
+    if (IsBadReadPtr(b + *(int *)(v + 8) + 0x30, 4)) return 0.f;
+    return *(float *)(b + *(int *)(v + 8) + 0x30);
+}
+static void resp_inv_restore(void *actor, const CarryInv *c)
+{
+    BYTE *ws = *(BYTE **)((BYTE *)actor + 0x1e8);
+    void **vt;
+    int t, given = 0, now;
+    if (!ws || IsBadReadPtr(ws, 0xf0)) return;
+    vt = *(void ***)ws;
+    for (t = 1; t < CARRY_TYPES; t++) {
+        now = ((int (__fastcall *)(void *, void *, int))0x510fa0)(ws + 8, NULL, t);
+        if (c->n[t] > now) {
+            ((void (__fastcall *)(void *, void *, int, int, int, int))vt[4])(ws, NULL, t, c->n[t] - now, t == c->hand ? 4 : -1, -1);
+            given++;
+        }
+    }
+    logf_("equipo: personaje %p reaparecio; se le devolvieron %d tipos de objeto", actor, given);
+}
+static void resp_inv_tick(void)
+{
+    static DWORD last;
+    int i;
+    if (!*(BYTE *)0x804a14) return;   /* solo el anfitrion (servidor) */
+    for (i = 0; i < 8; i++) {
+        void *a = g_respInv[i].actor;
+        if (a && g_respInv[i].restoreAt && (int)(GetTickCount() - g_respInv[i].restoreAt) >= 0) {
+            g_respInv[i].restoreAt = 0;
+            if (!IsBadReadPtr((BYTE *)a + 0x2e0, 4) && *(int *)((BYTE *)a + 0x2e0) == 2 && g_respInv[i].inv.valid)
+                resp_inv_restore(a, &g_respInv[i].inv);
+        }
+    }
+    if (GetTickCount() - last < 1000) return;
+    last = GetTickCount();
+    for (i = 0; i < 8; i++) {
+        void *a = g_pActors[i];
+        int k;
+        if (!a || IsBadReadPtr((BYTE *)a + 0x2e0, 4) || *(int *)((BYTE *)a + 0x2e0) != 2 || actor_health(a) <= 0.f) continue;
+        k = resp_slot(a, 1);
+        if (k >= 0 && !g_respInv[k].restoreAt) carry_snapshot(a, &g_respInv[k].inv);
+    }
 }
 /* al pasar a vivo: dar lo guardado (o, si ese jugador no tenia nada guardado, el equipo de la mision) */
 static void carry_on_alive(void *actor)
@@ -815,6 +875,10 @@ static void __fastcall hkAState(void *self, void *unused, int st)
          * rutina de reaparicion multijugador (0x56f270), que en misiones no encuentra puntos */
         if (st == 2 && !IsBadWritePtr((BYTE *)self + 0x2b8, 1)) *((BYTE *)self + 0x2b8) = 0;
         if (st == 2) carry_on_alive(self);   /* exp154 */
+        if (st == 2 && before >= 3 && before <= 5) {   /* exp155: reaparicion */
+            int k = resp_slot(self, 0);
+            if (k >= 0 && g_respInv[k].inv.valid) g_respInv[k].restoreAt = GetTickCount() + 500;
+        }
         if (st == 2) {
             int k = auto_resp_find(self);
             if (k >= 0) {
@@ -1145,6 +1209,7 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
         else g_cutWatch = NULL;
     }
     if (coop) ready_tick();
+    if (coop) resp_inv_tick();   /* exp155 */
     if (coop && g_intro.at && (int)(GetTickCount() - g_intro.at) >= 0) {
         g_intro.at = 0;
         intro_resend();
