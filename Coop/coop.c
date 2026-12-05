@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp149"
+#define COOP_VERSION "1.3-exp150"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -594,6 +594,33 @@ typedef char (__cdecl *PFN_SPAWN)(void *, int);
 static PFN_SPAWN oSpawn;
 typedef void (__fastcall *PFN_ASTATE)(void *, void *, int);
 static PFN_ASTATE oAState;
+/* exp150: personajes que el coop paso a "muriendo" al inicio de ronda. En el servidor, el muerto
+ * (estado 4, 0x56f1b0) solo reaparece si lleva mas de 1 s muerto y su orden trae el disparo
+ * (bit 0 -> +0x23c): el "Click and hold LMB to respawn". A estos se les da el disparo solo. */
+static struct { void *actor; DWORD t; } g_autoResp[8];
+static void auto_resp_mark(void *a)
+{
+    int i, k = 0;
+    for (i = 0; i < 8; i++) if (g_autoResp[i].actor == a || !g_autoResp[i].actor) { k = i; break; }
+    g_autoResp[k].actor = a; g_autoResp[k].t = GetTickCount();
+}
+static int auto_resp_find(void *a)
+{
+    int i;
+    for (i = 0; i < 8; i++)
+        if (g_autoResp[i].actor == a) {
+            if (GetTickCount() - g_autoResp[i].t > 30000) { g_autoResp[i].actor = NULL; return -1; }
+            return i;
+        }
+    return -1;
+}
+static void __fastcall srv_dead_upd(void *self)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && auto_resp_find(self) >= 0 &&
+        !IsBadWritePtr((BYTE *)self + 0x23c, 1))
+        *((BYTE *)self + 0x23c) = 1;
+    ((void (__fastcall *)(void *))0x56f1b0)(self);
+}
 static void __fastcall hkAState(void *self, void *unused, int st)
 {
     int before = self && !IsBadReadPtr((BYTE *)self + 0x2e0, 4) ? *(int *)((BYTE *)self + 0x2e0) : -1;
@@ -619,6 +646,7 @@ static void __fastcall hkAState(void *self, void *unused, int st)
          * enemigo los mata: se pasa antes por "muerto" (4) */
         else if (st == 5 && before == 2) {
             st = 3;   /* "muriendo": el juego sigue solo (muerto, espera, reaparicion), como una muerte real */
+            auto_resp_mark(self);   /* exp150: y reaparece sin clic */
             logf_("servidor: personaje %p pasa a muriendo (inicio de ronda)", self);
         }
         else if (0 && st == 5 && oSpawn) {
@@ -634,6 +662,13 @@ static void __fastcall hkAState(void *self, void *unused, int st)
         /* +0x2b8 = "reaparicion pendiente": lo pone la creacion del personaje y solo lo quita la
          * rutina de reaparicion multijugador (0x56f270), que en misiones no encuentra puntos */
         if (st == 2 && !IsBadWritePtr((BYTE *)self + 0x2b8, 1)) *((BYTE *)self + 0x2b8) = 0;
+        if (st == 2) {
+            int k = auto_resp_find(self);
+            if (k >= 0) {
+                logf_("servidor: personaje %p reaparecio solo tras el inicio de ronda (%lu ms)", self, GetTickCount() - g_autoResp[k].t);
+                g_autoResp[k].actor = NULL;
+            }
+        }
     }
     if (g_log && before != st)
         logf_("servidor: estado del personaje %p: %d -> %d%s [desde %p]", self, before, st,
@@ -3380,6 +3415,15 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
             patch_call_to(0x56851e, 0x4a2010, (void *)ready_screen);   /* exp149: sin pantalla de Ready */
             patch_call_to(0x6075a3, 0x4a2010, (void *)ready_screen);
             patch_call_to(0x60ae0d, 0x4a2010, (void *)ready_screen);
+            {   /* exp150: muerto del servidor (tabla de estados 0x5711d0, estado 4: jmp 0x56f1b0 en 0x5711f6) */
+                BYTE *j = (BYTE *)0x5711f6;
+                DWORD old;
+                if (!IsBadReadPtr(j, 5) && j[0] == 0xE9 && (DWORD)(j + 5) + *(DWORD *)(j + 1) == 0x56f1b0) {
+                    VirtualProtect(j, 5, PAGE_EXECUTE_READWRITE, &old);
+                    *(DWORD *)(j + 1) = (DWORD)srv_dead_upd - (DWORD)(j + 5);
+                    VirtualProtect(j, 5, old, &old);
+                } else logf_("ERROR: salto inesperado en 005711f6 (reaparicion automatica)");
+            }
             {
                 void **vt = (void **)0x709f6c;
                 DWORD old;
