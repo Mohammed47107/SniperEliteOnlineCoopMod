@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp142"
+#define COOP_VERSION "1.3-exp143"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -317,11 +317,8 @@ static void load_config(void)
         msghide_parse(v);
         g_msgSound = GetPrivateProfileIntA("Online", "SonidoAvisos", 0, g_ini);
         g_campMusic = GetPrivateProfileIntA("Online", "MusicaCampana", 1, g_ini);
-        GetPrivateProfileStringA("Online", "IPHost", "", g_hostAddr, sizeof g_hostAddr, g_ini);
-        {   /* quita espacios que hayan quedado al final */
-            char *c = g_hostAddr + strlen(g_hostAddr);
-            while (c > g_hostAddr && (c[-1] == ' ' || c[-1] == '\t')) *--c = 0;
-        }
+        /* exp143: sin el comentario de la linea (GetPrivateProfileString lo deja en el valor) */
+        ini_str("Online", "IPHost", "", g_hostAddr, sizeof g_hostAddr);
     }
     if (g_itemRespawnPct < 1 || g_itemRespawnPct > 1000) g_itemRespawnPct = 50;
     for (i = 0; g_p2Actions[i].key; i++) {
@@ -1653,32 +1650,54 @@ static void hexline(char *out, const char *b, int n)
  * partida, conexion) lo empieza el que se une hacia la IP que respondio. Con [Online] IPHost, ese mismo
  * paquete se manda tambien a esa IP: el anfitrion sale en la lista LAN aunque este en Internet. */
 static struct sockaddr_in g_hostSa;
-static int g_hostOk, g_hostLogs;
-static DWORD g_hostTry;
+static volatile int g_hostOk, g_hostBusy;
+static int g_hostLogs;
+static unsigned short g_hostPort = 3658;
+/* exp143: un nombre (DNS dinamico) se resuelve en su propio hilo. gethostbyname dentro del sendto del
+ * juego pisaba el hostent que la busqueda LAN tenia en uso (crash al buscar partidas). */
+static DWORD WINAPI host_dns_thread(void *arg)
+{
+    char *name = (char *)arg;
+    WSADATA wd;
+    struct hostent *h;
+    WSAStartup(0x0101, &wd);
+    h = gethostbyname(name);
+    if (h && h->h_addr_list[0]) {
+        g_hostSa.sin_addr.s_addr = *(unsigned long *)h->h_addr_list[0];
+        g_hostOk = 1;
+        logf_("red: IPHost %s -> %s:%u", name, inet_ntoa(g_hostSa.sin_addr), g_hostPort);
+    } else logf_("red: IPHost '%s' no se pudo resolver", name);
+    g_hostBusy = 0;
+    return 0;
+}
 static int host_resolve(void)
 {
-    char name[128], *colon;
+    static char name[128];
+    static DWORD lastTry;
+    char *colon;
     unsigned long ip;
-    unsigned short port = 3658;
     if (g_hostOk) return 1;
-    if (!g_hostAddr[0] || (g_hostTry && GetTickCount() - g_hostTry < 10000)) return 0;
-    g_hostTry = GetTickCount();
+    if (!g_hostAddr[0] || g_hostBusy || (lastTry && GetTickCount() - lastTry < 10000)) return 0;
+    lastTry = GetTickCount();
     lstrcpynA(name, g_hostAddr, sizeof name);
     colon = strchr(name, ':');
-    if (colon) { *colon = 0; port = (unsigned short)atoi(colon + 1); if (!port) port = 3658; }
-    ip = inet_addr(name);
-    if (ip == INADDR_NONE) {
-        struct hostent *h = gethostbyname(name);
-        if (!h || !h->h_addr_list[0]) { logf_("red: IPHost '%s' no se pudo resolver", name); return 0; }
-        ip = *(unsigned long *)h->h_addr_list[0];
-    }
+    if (colon) { *colon = 0; g_hostPort = (unsigned short)atoi(colon + 1); if (!g_hostPort) g_hostPort = 3658; }
     memset(&g_hostSa, 0, sizeof g_hostSa);
     g_hostSa.sin_family = AF_INET;
-    g_hostSa.sin_addr.s_addr = ip;
-    g_hostSa.sin_port = htons(port);
-    g_hostOk = 1;
-    logf_("red: IPHost %s -> %s:%u", g_hostAddr, inet_ntoa(g_hostSa.sin_addr), port);
-    return 1;
+    g_hostSa.sin_port = htons(g_hostPort);
+    ip = inet_addr(name);
+    if (ip != INADDR_NONE && ip != 0) {
+        g_hostSa.sin_addr.s_addr = ip;
+        g_hostOk = 1;
+        logf_("red: IPHost %s:%u", inet_ntoa(g_hostSa.sin_addr), g_hostPort);
+        return 1;
+    }
+    g_hostBusy = 1;
+    {
+        HANDLE t = CreateThread(NULL, 0, host_dns_thread, name, 0, NULL);
+        if (t) CloseHandle(t); else g_hostBusy = 0;
+    }
+    return 0;
 }
 static int WINAPI hkSendTo(SOCKET sk, const char *b, int n, int fl, const struct sockaddr *a, int len)
 {
