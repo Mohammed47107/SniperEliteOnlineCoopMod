@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp155"
+#define COOP_VERSION "1.3-exp156"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -753,6 +753,23 @@ static void resp_inv_tick(void)
         k = resp_slot(a, 1);
         if (k >= 0 && !g_respInv[k].restoreAt) carry_snapshot(a, &g_respInv[k].inv);
     }
+}
+/* exp156: al reaparecer el juego vuelve a dar el equipo de la mision (metodo +0x104 del personaje,
+ * vtabla 0x7197f8 -> 0x56d4b0, desde 0x54c009: vacia el inventario con 0x5195e0 y lo llena). Si el
+ * personaje ya tiene anotado lo que llevaba vivo, se vacia igual y se le da exactamente eso. */
+static void __fastcall resp_loadout(void *actor)
+{
+    int k = actor ? resp_slot(actor, 0) : -1;
+    BYTE *ws = actor && !IsBadReadPtr((BYTE *)actor + 0x1e8, 4) ? *(BYTE **)((BYTE *)actor + 0x1e8) : NULL;
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && k >= 0 && g_respInv[k].inv.valid && ws &&
+        !IsBadReadPtr(ws, 0xf0)) {
+        ((void (__fastcall *)(void *))0x5195e0)(ws);
+        carry_give(actor, &g_respInv[k].inv);
+        g_respInv[k].restoreAt = 0;
+        logf_("equipo: personaje %p reaparecio con lo que llevaba (no con el equipo de la mision)", actor);
+        return;
+    }
+    ((void (__fastcall *)(void *))0x56d4b0)(actor);
 }
 /* al pasar a vivo: dar lo guardado (o, si ese jugador no tenia nada guardado, el equipo de la mision) */
 static void carry_on_alive(void *actor)
@@ -3653,6 +3670,14 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 } else logf_("ERROR: salto inesperado en 005711f1 (reaparicion automatica)");
                 patch_call_to(0x570ae8, 0x56e420, (void *)srv_apply_dead);
                 patch_call_to(0x56f6dd, 0x56d4b0, (void *)carry_default_loadout);   /* exp154 */
+                {   /* exp156: equipo al reaparecer (vtabla del personaje 0x7197f8 + 0x104) */
+                    void **slot = (void **)0x7198fc;
+                    if (!IsBadReadPtr(slot, 4) && *slot == (void *)0x56d4b0) {
+                        VirtualProtect(slot, 4, PAGE_READWRITE, &old);
+                        *slot = (void *)resp_loadout;
+                        VirtualProtect(slot, 4, old, &old);
+                    } else logf_("ERROR: vtabla inesperada en 007198fc (equipo al reaparecer)");
+                }
                 patch_call_to(0x571345, 0x56e420, (void *)srv_apply_dead);
             }
             {
