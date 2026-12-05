@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp143"
+#define COOP_VERSION "1.3-exp144"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -665,6 +665,18 @@ static char __cdecl spawn_isnet(void)
 {
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) return 0;
     return ((PFN_ISNET)0x60d650)();
+}
+/* exp144: reloj de la brujula (manecillas HH:MM:SS). El HUD (0x505016) pide la hora a 0x607ba0: en red
+ * devuelve lo que le queda a la ronda (0 sin limite de tiempo: las tres manecillas en las 12); en la
+ * campana, el tiempo de mision (0x7e2e50 = reloj 0x76833c - inicio 0x7e2e54). Solo en el coop en red,
+ * y solo para el HUD: los otros que usan 0x607ba0 (0x608951, 0x610213) siguen igual. */
+static float __cdecl hud_clock_time(void)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        float t = *(float *)0x7e2e50;
+        return t > 0.f ? t : 0.f;
+    }
+    return ((float (__cdecl *)(void))0x607ba0)();
 }
 static void patch_call_to(DWORD at, DWORD expect, void *fn)
 {
@@ -3293,6 +3305,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
             static const BYTE eH[] = {0x83, 0xec, 0x0c, 0x56, 0x8b, 0xf1};
             oHudLay = (PFN_HUDLAY)detour(0x5020c0, (void *)hkHudLay, 6, eH);
             patch_call_to(0x50e02f, 0x60d650, (void *)minimap_isnet);
+            patch_call_to(0x505016, 0x607ba0, (void *)hud_clock_time);   /* exp144: reloj de la brujula */
             {
                 void **vt = (void **)0x709f6c;
                 DWORD old;
