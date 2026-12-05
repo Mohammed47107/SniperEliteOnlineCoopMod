@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp148"
+#define COOP_VERSION "1.3-exp149"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -897,6 +897,35 @@ static void intro_reset(void)
     memset(&g_intro, 0, sizeof g_intro);
     g_cutPend.dst = 0; g_cutReplayAt = 0;
 }
+/* exp149: pantalla "Objectives / Click Ready" (menu 0x4d, estado de pantalla 6). La piden 0x56851e,
+ * 0x6075a3 y 0x60ae0d con 0x4a2010(1) (bandera 0x7adb1d); su boton Ready (0x4c5150) marca +0x68 y
+ * llama a 0x609d10, que manda al servidor el mensaje 0x803e del jugador local (0x4a1660(0)).
+ * En el coop en red no se abre: el coop manda ese Ready por el jugador un momento despues. */
+static DWORD g_readyAt, g_readyUntil;
+static void __cdecl ready_screen(int arg)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        g_readyAt = GetTickCount() + 300;
+        g_readyUntil = GetTickCount() + 20000;
+        logf_("ready: pantalla de Ready evitada (pedida desde %p); se manda el Ready automatico", __builtin_return_address(0));
+        return;
+    }
+    ((void (__cdecl *)(int))0x4a2010)(arg);
+}
+static void ready_tick(void)
+{
+    void *me;
+    if (!g_readyAt || (int)(GetTickCount() - g_readyAt) < 0) return;
+    me = ((void *(__cdecl *)(int))0x4a1660)(0);
+    if (!me) {   /* el jugador local todavia no existe: se reintenta */
+        if ((int)(GetTickCount() - g_readyUntil) >= 0) { g_readyAt = 0; logf_("ready: sin jugador local, Ready automatico cancelado"); }
+        else g_readyAt = GetTickCount() + 250;
+        return;
+    }
+    g_readyAt = 0;
+    ((void (__cdecl *)(void))0x609d10)();
+    logf_("ready: Ready automatico enviado (jugador local %p)", me);
+}
 static void intro_resend(void)
 {
     BYTE *m = ((BYTE *(__cdecl *)(int, int, int, int))0x4531e0)(0x21, 8, 0, 0), *d;
@@ -927,6 +956,7 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
             logf_("cinematica en curso [%lu ms]: reloj %.2f s", GetTickCount(), *(float *)(g_cutWatch + 0x88));
         else g_cutWatch = NULL;
     }
+    if (coop) ready_tick();
     if (coop && g_intro.at && (int)(GetTickCount() - g_intro.at) >= 0) {
         g_intro.at = 0;
         intro_resend();
@@ -3347,6 +3377,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
             patch_call_to(0x50e02f, 0x60d650, (void *)minimap_isnet);
             patch_call_to(0x505016, 0x607ba0, (void *)hud_clock_time);   /* exp144: reloj de la brujula */
             patch_call_to(0x50504e, 0x60d650, (void *)clock_blink_isnet);   /* exp148: sin parpadeo del reloj */
+            patch_call_to(0x56851e, 0x4a2010, (void *)ready_screen);   /* exp149: sin pantalla de Ready */
+            patch_call_to(0x6075a3, 0x4a2010, (void *)ready_screen);
+            patch_call_to(0x60ae0d, 0x4a2010, (void *)ready_screen);
             {
                 void **vt = (void **)0x709f6c;
                 DWORD old;
