@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp146"
+#define COOP_VERSION "1.3-exp147"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -687,8 +687,13 @@ static void __cdecl hkLvlState(void *pp)
     g_todStart = *(float *)0x7e2e50;
     if (g_todStart < 0.f || g_todStart > 86400.f) g_todStart = 0.f;
     g_todFresh = 1;
-    logf_("reloj: hora de inicio del nivel %.1f s (%02d:%02d:%02d), modo %lu", g_todStart, (int)g_todStart / 3600,
-          (int)g_todStart / 60 % 60, (int)g_todStart % 60, *(DWORD *)ADDR_MODE_CURRENT);
+    {   /* exp147: con el nombre del nivel (mision actual 0x757530, tabla 0x757538), para recorrer la campana */
+        long cur = *(long *)0x757530;
+        const char *nm = cur >= 0 && cur < 64 ? *(const char **)(0x757538 + cur * 40) : NULL;
+        if (nm && IsBadReadPtr(nm, 4)) nm = NULL;
+        logf_("reloj: hora de inicio del nivel %s (mision %ld): %.1f s = %02d:%02d:%02d, modo %lu", nm ? nm : "?", cur,
+              g_todStart, (int)g_todStart / 3600, (int)g_todStart / 60 % 60, (int)g_todStart % 60, *(DWORD *)ADDR_MODE_CURRENT);
+    }
 }
 static float __cdecl hud_clock_time(void)
 {
