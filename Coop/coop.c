@@ -25,12 +25,13 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp153"
+#define COOP_VERSION "1.3-exp154"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
 static void *g_seenTrig[512], *g_seenPS[256];   /* zonas y condiciones ya anotadas en el registro */   /* recarga de objetivos (coop en red) */
 static void *g_pActors[8];   /* personajes de jugador (servidor) */
+static void carry_level_load(void);   /* exp154 */
 static int g_csLogs;
 
 /* ---- Direcciones del exe de Steam ---- */
@@ -432,6 +433,7 @@ static char __cdecl hkLoad(const char *name)
             memset(g_seenPS, 0, sizeof g_seenPS);
             g_csLogs = 0;
             intro_reset();   /* exp130 */
+            carry_level_load();   /* exp154 */
         }
         if (strstr(name, "nvironment"))
             logf_("carga %s (modo %lu, mision actual %ld)", name, *(DWORD *)ADDR_MODE_CURRENT, *(LONG *)0x757530);
@@ -594,6 +596,118 @@ typedef char (__cdecl *PFN_SPAWN)(void *, int);
 static PFN_SPAWN oSpawn;
 typedef void (__fastcall *PFN_ASTATE)(void *, void *, int);
 static PFN_ASTATE oAState;
+/* exp154: equipo entre misiones de la misma operacion, como en la campana. El personaje del servidor
+ * recibe el equipo de la mision al crearse (0x56f6dd -> 0x56d4b0) en su sistema de armas (+0x1e8);
+ * dar un objeto ahi (metodo +0x10 = 0x519c90: tipo, cantidad, modo, -1) se le avisa al jugador
+ * (0x518a10, mensaje 0x800f). 0x510fa0(tipo) sobre sistema+8 = cuantos tiene; 0x517ff0 = arma en la mano.
+ * Al cumplir la mision (anfitrion) se guarda lo de cada jugador (por su numero, +8). Si la siguiente es
+ * de la misma operacion (mismo "levelNN"), al crearse en ella no recibe el equipo de la mision sino lo
+ * guardado, cuando pasa a vivo (1 -> 2). Si se falla, el reinicio vuelve a dar el equipo con el que se
+ * empezo. Mapa elegido en el menu u otra operacion: equipo de la mision. */
+#define CARRY_TYPES 40
+typedef struct { int valid, hand; int n[CARRY_TYPES]; } CarryInv;
+static struct { int state; long mission; CarryInv p[4]; } g_carry;   /* state: 0 nada, 1 armado, 2 activo en este nivel */
+static CarryInv g_lvlStart[4];   /* con que empezo cada jugador este nivel, si fue equipo guardado */
+static int g_lvlStartOk;
+static void *g_carryWait[8];     /* personajes creados sin equipo, esperando pasar a vivo */
+static const char *mission_name(long m)
+{
+    const char *nm;
+    if (m < 0 || m >= 64) return NULL;
+    nm = *(const char **)(0x757538 + m * 40);
+    return nm && !IsBadReadPtr(nm, 8) ? nm : NULL;
+}
+static int same_operation(long a, long b)
+{
+    const char *x = mission_name(a), *y = mission_name(b);
+    return x && y && !_strnicmp(x, "level", 5) && !_strnicmp(x, y, 7);
+}
+static void carry_snapshot(void *actor, CarryInv *c)
+{
+    BYTE *ws = actor && !IsBadReadPtr((BYTE *)actor + 0x1e8, 4) ? *(BYTE **)((BYTE *)actor + 0x1e8) : NULL;
+    int t;
+    memset(c, 0, sizeof *c);
+    if (!ws || IsBadReadPtr(ws, 0xf0)) return;
+    for (t = 1; t < CARRY_TYPES; t++) c->n[t] = ((int (__fastcall *)(void *, void *, int))0x510fa0)(ws + 8, NULL, t);
+    c->hand = ((int (__fastcall *)(void *))0x517ff0)(ws);
+    c->valid = 1;
+}
+static void carry_give(void *actor, const CarryInv *c)
+{
+    BYTE *ws = *(BYTE **)((BYTE *)actor + 0x1e8);
+    void **vt;
+    int t, given = 0;
+    if (!ws || IsBadReadPtr(ws, 0xf0)) return;
+    vt = *(void ***)ws;
+    for (t = 1; t < CARRY_TYPES; t++) if (c->n[t] > 0) {
+        ((void (__fastcall *)(void *, void *, int, int, int, int))vt[4])(ws, NULL, t, c->n[t], t == c->hand ? 4 : -1, -1);
+        given++;
+    }
+    logf_("equipo: personaje %p (jugador %d) recibe el equipo guardado (%d tipos, en la mano %d)",
+          actor, *(int *)((BYTE *)actor + 8), given, c->hand);
+}
+/* llamado al cumplir o fallar la mision en el anfitrion, antes de pasar a la siguiente */
+static void carry_mission_end(int ok, long cur, long next)
+{
+    int i;
+    memset(&g_carry, 0, sizeof g_carry);
+    if (ok && next != cur && same_operation(cur, next)) {
+        for (i = 0; i < 8; i++) {
+            void *a = g_pActors[i];
+            int slot;
+            if (!a || IsBadReadPtr((BYTE *)a + 0x2e0, 4)) continue;
+            slot = *(int *)((BYTE *)a + 8);
+            if (slot < 0 || slot >= 4) continue;
+            carry_snapshot(a, &g_carry.p[slot]);
+            if (g_carry.p[slot].valid)
+                logf_("equipo: jugador %d guardado al terminar (fusil 19-21: %d/%d/%d, mun. rifle %d, pistola %d, en la mano %d)", slot,
+                      g_carry.p[slot].n[19], g_carry.p[slot].n[20], g_carry.p[slot].n[21], g_carry.p[slot].n[2],
+                      g_carry.p[slot].n[1], g_carry.p[slot].hand);
+        }
+        g_carry.state = 1;
+    } else if (!ok && next == cur && g_lvlStartOk) {
+        memcpy(g_carry.p, g_lvlStart, sizeof g_carry.p);
+        g_carry.state = 1;
+        logf_("equipo: reinicio de la mision con el equipo con el que se empezo");
+    }
+    g_carry.mission = next;
+    logf_("equipo: mision %ld -> %ld, %s", cur, next, g_carry.state ? "se conserva el equipo" : "equipo de la mision");
+}
+/* en cada carga de nivel */
+static void carry_level_load(void)
+{
+    memset(g_carryWait, 0, sizeof g_carryWait);
+    g_lvlStartOk = 0;
+    if (g_carry.state == 1) {
+        g_carry.state = 2;
+        memcpy(g_lvlStart, g_carry.p, sizeof g_lvlStart);
+        g_lvlStartOk = 1;
+    } else g_carry.state = 0;
+}
+static void __fastcall carry_default_loadout(void *actor)
+{
+    int i;
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && g_carry.state == 2 &&
+        *(long *)0x757530 == g_carry.mission) {
+        for (i = 0; i < 8; i++) if (!g_carryWait[i]) { g_carryWait[i] = actor; break; }
+        if (i < 8) { logf_("equipo: personaje %p creado sin el equipo de la mision (espera el guardado)", actor); return; }
+    }
+    ((void (__fastcall *)(void *))0x56d4b0)(actor);
+}
+/* al pasar a vivo: dar lo guardado (o, si ese jugador no tenia nada guardado, el equipo de la mision) */
+static void carry_on_alive(void *actor)
+{
+    int i, slot;
+    for (i = 0; i < 8; i++) if (g_carryWait[i] == actor) break;
+    if (i == 8) return;
+    g_carryWait[i] = NULL;
+    slot = *(int *)((BYTE *)actor + 8);
+    if (slot >= 0 && slot < 4 && g_carry.p[slot].valid) carry_give(actor, &g_carry.p[slot]);
+    else {
+        logf_("equipo: jugador %d sin equipo guardado: equipo de la mision", slot);
+        ((void (__fastcall *)(void *))0x56d4b0)(actor);
+    }
+}
 /* exp150: personajes que el coop paso a "muriendo" al inicio de ronda. En el servidor, el muerto
  * (estado 4, 0x56f1b0) solo reaparece si lleva mas de 1 s muerto y su orden trae el disparo
  * (bit 0 -> +0x23c): el "Click and hold LMB to respawn". A estos se les da el disparo solo. */
@@ -700,6 +814,7 @@ static void __fastcall hkAState(void *self, void *unused, int st)
         /* +0x2b8 = "reaparicion pendiente": lo pone la creacion del personaje y solo lo quita la
          * rutina de reaparicion multijugador (0x56f270), que en misiones no encuentra puntos */
         if (st == 2 && !IsBadWritePtr((BYTE *)self + 0x2b8, 1)) *((BYTE *)self + 0x2b8) = 0;
+        if (st == 2) carry_on_alive(self);   /* exp154 */
         if (st == 2) {
             int k = auto_resp_find(self);
             if (k >= 0) {
@@ -1682,6 +1797,7 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
          * elegida (0x75dc60) y avance completo del servidor (0x617d90: 0x615470 fija la mision y
          * prepara a los clientes, 0x615390 manda el mensaje, 0x617a70). Solo 0x615390 (exp50)
          * dejaba al jugador 2 fuera de la partida al cambiar de mision. */
+        carry_mission_end(ok, cur, next);   /* exp154 */
         *(long *)0x75dc60 = next;
         ((void (__cdecl *)(void))0x617d90)();
         *(long *)0x75dc60 = -1;
@@ -3471,6 +3587,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     VirtualProtect(j, 5, old, &old);
                 } else logf_("ERROR: salto inesperado en 005711f1 (reaparicion automatica)");
                 patch_call_to(0x570ae8, 0x56e420, (void *)srv_apply_dead);
+                patch_call_to(0x56f6dd, 0x56d4b0, (void *)carry_default_loadout);   /* exp154 */
                 patch_call_to(0x571345, 0x56e420, (void *)srv_apply_dead);
             }
             {
