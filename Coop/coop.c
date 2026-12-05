@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp150"
+#define COOP_VERSION "1.3-exp151"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -3235,6 +3235,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         /* exp101: indicador de camuflaje junto a la brujula (0x502cc0: nivel +0x1cc del
                          * personaje -> 0/25/50/75 %); en red no se muestra (en su lugar va el icono del bando) */
                         0x502ce6,
+                        /* exp151: el nivel de camuflaje (+0x1cc, 0x568980 desde la visibilidad del personaje
+                         * +0x3dc) solo se recalcula si no es partida en red (0x56a9c3): el indicador quedaba en 0 % */
+                        0x56a9c3,
                         /* exp102: monitor de pulsaciones (0x504890): en red se pone junto a la brujula y queda
                          * siempre visible (tapa el camuflaje); en campana solo sale al usar la mira */
                         0x504894, 0x5048a2,
