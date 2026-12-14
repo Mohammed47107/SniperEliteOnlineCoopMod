@@ -20,8 +20,9 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <math.h>
+#include <string.h>
 
-#define IA_VERSION "ia3"
+#define IA_VERSION "ia4"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -219,12 +220,21 @@ static void __fastcall hkSenses(BYTE *se, void *unused, void *a, void *b)
  * +8 es el id de lo que toco primero; si es el jugador, el NPC lo ve de verdad (0x5b669c). */
 static volatile LONG g_cRay, g_cRayHit, g_cRayNone;
 static volatile LONG g_rayHitIds[6], g_rayHitN[6];
+/* ia4: los ultimos rayos al jugador, con origen (+0), direccion (+0xc) y lo que tocaron, para ver si
+ * los que no chocan con nada se quedan cortos o apuntan a otro lado. */
+typedef struct { float o[3], d[3]; DWORD hit; } RAYREC;
+static RAYREC g_rayLast[6];
+static volatile LONG g_rayLastN;
 static BYTE *__cdecl hkRay(void *ray, DWORD target, int f)
 {
     BYTE *r = ((BYTE *(__cdecl *)(void *, DWORD, int))0x61e3f0)(ray, target, f);
     if (target == 1000 || target == 1001) {
         DWORD hit = (r && !IsBadReadPtr(r + 8, 4)) ? *(DWORD *)(r + 8) : 0xffffffff;
         int i;
+        RAYREC *rr = &g_rayLast[InterlockedIncrement(&g_rayLastN) % 6];
+        memcpy(rr->o, ray, 12);
+        memcpy(rr->d, (BYTE *)ray + 0xc, 12);
+        rr->hit = hit;
         InterlockedIncrement(&g_cRay);
         if (hit == target) InterlockedIncrement(&g_cRayHit);
         else if (!hit || hit == 0xffffffff) InterlockedIncrement(&g_cRayNone);
@@ -239,6 +249,79 @@ static void patch_ptr(DWORD at, DWORD expect, void *fn)
 {
     DWORD old;
     if (IsBadReadPtr((void *)at, 4) || *(DWORD *)at != expect) { logf_("ERROR: puntero inesperado en %08lx", at); return; }
+    VirtualProtect((void *)at, 4, PAGE_EXECUTE_READWRITE, &old);
+    *(DWORD *)at = (DWORD)fn;
+    VirtualProtect((void *)at, 4, old, &old);
+}
+
+/* ia4: un nivel mas arriba todavia. Cada NPC (vtabla 0x714b98) se actualiza en 0x552950, llamada desde
+ * 0x546b5b solo si 0x57baa0 da si (falla cuando el byte 0x768be4 esta puesto, porque el metodo +0 del NPC
+ * siempre da no). Dentro, antes de llegar al cerebro (+0x14 del objeto de 0xd8), hay salidas por los
+ * metodos del NPC +0x68, +0x12c (-> +0x170), +0x134 (-> +0x158) y por 0x5519d0 / 0x551710. Se cuentan todas. */
+typedef char (__fastcall *PFN_B0)(BYTE *, void *);
+static volatile LONG g_cGate, g_cGateYes, g_cNpcUpd, g_c5519, g_c5519Yes, g_c5517, g_c5517Yes;
+static volatile LONG g_cV68, g_cV68Yes, g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes;
+static PFN_B0 oV68, oV12c, oV134;
+static char __fastcall hkGate(BYTE *o, void *u)
+{
+    char r = ((PFN_B0)0x57baa0)(o, u);
+    InterlockedIncrement(&g_cGate);
+    if (r) InterlockedIncrement(&g_cGateYes);
+    return r;
+}
+static void __fastcall hkNpcUpd(BYTE *o, void *u)
+{
+    InterlockedIncrement(&g_cNpcUpd);
+    ((void (__fastcall *)(BYTE *, void *))0x552950)(o, u);
+}
+static char __fastcall hk5519(BYTE *o, void *u)
+{
+    char r = ((PFN_B0)0x5519d0)(o, u);
+    InterlockedIncrement(&g_c5519);
+    if (r) InterlockedIncrement(&g_c5519Yes);
+    return r;
+}
+static char __fastcall hk5517(BYTE *o, void *u)
+{
+    char r = ((PFN_B0)0x551710)(o, u);
+    InterlockedIncrement(&g_c5517);
+    if (r) InterlockedIncrement(&g_c5517Yes);
+    return r;
+}
+static char __fastcall hkV68(BYTE *o, void *u)
+{
+    char r = oV68(o, u);
+    InterlockedIncrement(&g_cV68);
+    if (r) InterlockedIncrement(&g_cV68Yes);
+    return r;
+}
+static char __fastcall hkV12c(BYTE *o, void *u)
+{
+    char r = oV12c(o, u);
+    InterlockedIncrement(&g_cV12c);
+    if (r) InterlockedIncrement(&g_cV12cYes);
+    return r;
+}
+static char __fastcall hkV134(BYTE *o, void *u)
+{
+    char r = oV134(o, u);
+    InterlockedIncrement(&g_cV134);
+    if (r) InterlockedIncrement(&g_cV134Yes);
+    return r;
+}
+static char __fastcall hkBrAct(BYTE *br, void *u)
+{
+    char r = br[0x48];
+    (void)u;
+    InterlockedIncrement(&g_cBrAct);
+    if (r) InterlockedIncrement(&g_cBrActYes);
+    return r;
+}
+static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
+{
+    DWORD old;
+    if (IsBadReadPtr((void *)at, 4)) { logf_("ERROR: vtabla ilegible en %08lx", at); return; }
+    *orig = *(PFN_B0 *)at;
     VirtualProtect((void *)at, 4, PAGE_EXECUTE_READWRITE, &old);
     *(DWORD *)at = (DWORD)fn;
     VirtualProtect((void *)at, 4, old, &old);
@@ -325,6 +408,19 @@ static void dump(void)
     logf_("linea de vista al jugador: %ld rayos, %ld lo tocan, %ld sin choque | tocados: %lu x%ld, %lu x%ld, %lu x%ld, %lu x%ld",
           g_cRay, g_cRayHit, g_cRayNone, g_rayHitIds[0], g_rayHitN[0], g_rayHitIds[1], g_rayHitN[1],
           g_rayHitIds[2], g_rayHitN[2], g_rayHitIds[3], g_rayHitN[3]);
+    for (i = 0; i < 6 && i < g_rayLastN; i++) {
+        RAYREC *rr = &g_rayLast[i];
+        float e[3], dl = sqrtf(rr->d[0] * rr->d[0] + rr->d[1] * rr->d[1] + rr->d[2] * rr->d[2]);
+        e[0] = rr->o[0] + rr->d[0]; e[1] = rr->o[1] + rr->d[1]; e[2] = rr->o[2] + rr->d[2];
+        logf_("  rayo origen (%.1f, %.1f, %.1f) fin (%.1f, %.1f, %.1f) largo %.1f | fin a %.2f m de J0 | toco %lu",
+              rr->o[0], rr->o[1], rr->o[2], e[0], e[1], e[2], dl, g_npl ? dist3(e, g_pl[0].pos) : -1.f, rr->hit);
+    }
+    g_rayLastN = 0;
+    logf_("actualizacion NPC: puerta %ld (si %ld, byte768be4 %d) | entra %ld | +68 %ld (si %ld) | 5519d0 %ld (si %ld) | 551710 %ld (si %ld) | +12c %ld (si %ld) | +134 %ld (si %ld) | cerebro activo %ld (si %ld)",
+          g_cGate, g_cGateYes, *(BYTE *)0x768be4, g_cNpcUpd, g_cV68, g_cV68Yes, g_c5519, g_c5519Yes, g_c5517, g_c5517Yes,
+          g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes);
+    g_cGate = g_cGateYes = g_cNpcUpd = g_cV68 = g_cV68Yes = g_c5519 = g_c5519Yes = g_c5517 = g_c5517Yes = 0;
+    g_cV12c = g_cV12cYes = g_cV134 = g_cV134Yes = g_cBrAct = g_cBrActYes = 0;
     g_cRay = g_cRayHit = g_cRayNone = 0;
     for (i = 0; i < 6; i++) g_rayHitIds[i] = g_rayHitN[i] = 0;
     g_cBrain = g_cBrainNoBody = g_cB24 = g_cB30 = g_cB4c = g_cSenses = g_cSensesNoVis = 0;
@@ -351,6 +447,18 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_ptr(0x72105c, 0x5a8df0, (void *)hkBrain);
             patch_call_to(0x5a8fd8, 0x5b4460, (void *)hkSenses);
             patch_call_to(0x5b664a, 0x61e3f0, (void *)hkRay);
+            patch_call_to(0x546b4c, 0x57baa0, (void *)hkGate);
+            patch_call_to(0x546b5b, 0x552950, (void *)hkNpcUpd);
+            patch_call_to(0x552f25, 0x5519d0, (void *)hk5519);
+            patch_call_to(0x552eb9, 0x551710, (void *)hk5517);
+            patch_vslot(0x714b98 + 0x68, &oV68, (void *)hkV68);
+            patch_vslot(0x714b98 + 0x12c, &oV12c, (void *)hkV12c);
+            patch_vslot(0x714b98 + 0x134, &oV134, (void *)hkV134);
+            {
+                PFN_B0 dummy;
+                if (*(DWORD *)0x72104c == 0x5aa5d0) patch_vslot(0x72104c, &dummy, (void *)hkBrAct);
+                else logf_("ERROR: puntero inesperado en 0072104c");
+            }
             patched = 1;
         }
         if (g_log && is_coop_net()) dump();
