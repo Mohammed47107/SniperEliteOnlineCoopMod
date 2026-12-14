@@ -492,6 +492,32 @@ static int __cdecl hkDeathAnim(int k, int a, int b, int c, DWORD fl)
         logf_("muerte NPC: animacion elegida %d (tipo %d, args %d %d %d, banderas %08lx) | modo %ld", r, k, a, b, c, fl, *(long *)0x7e33b0);
     return r;
 }
+/* ia12, ARREGLO MUERTES: al morir un humano, 0x5342ab pregunta "es partida en red?" (0x60d650). En red va a
+ * la rama de ragdoll del multijugador: el remate de un herido (golpe 0x4000 sin 0x4) acaba en ragdoll en
+ * 0x534413. En la campana solo hay ragdoll con explosiones (0x534539). Para los NPC (edi = humano del
+ * cliente, guid distinto de 1000/1001) se contesta "no es en red" y van por la rama de campana. */
+static int g_deathCamp = 1;
+static volatile LONG g_cDeathCamp;
+char __cdecl death_isnet(BYTE *hum)
+{
+    if (g_deathCamp && is_coop_net() && hum && !IsBadReadPtr(hum, 0x300)) {
+        DWORD g = ent_guid(hum);
+        if (g != 1000 && g != 1001) { InterlockedIncrement(&g_cDeathCamp); return 0; }
+    }
+    return ((char (__cdecl *)(void))0x60d650)();
+}
+/* adaptador: pasa edi (el humano) a death_isnet sin tocar otros registros que el llamador use */
+__asm__(".globl _hkDeathIsNet\n"
+        "_hkDeathIsNet:\n"
+        "  push %ecx\n"
+        "  push %edx\n"
+        "  push %edi\n"
+        "  call _death_isnet\n"
+        "  add $4, %esp\n"
+        "  pop %edx\n"
+        "  pop %ecx\n"
+        "  ret\n");
+void hkDeathIsNet(void);
 static char __fastcall hk552350(BYTE *o, void *u) { char r = ((PFN_B0)0x552350)(o, u); TRK(o, r ? 0xc0 : 0x40); return r; }
 
 static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
@@ -624,8 +650,8 @@ static void dump(void)
           g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes);
     g_cGate = g_cGateYes = g_cNpcUpd = g_cV68 = g_cV68Yes = g_c5519 = g_c5519Yes = g_c5517 = g_c5517Yes = 0;
     g_cV12c = g_cV12cYes = g_cV134 = g_cV134Yes = g_cBrAct = g_cBrActYes = 0;
-    logf_("arreglos: tanques forzados %ld | zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
-          g_cAnimForced, g_cZone, g_cZoneForced, g_cRayRetry, g_cRayFixed, g_cWoken);
+    logf_("arreglos: muertes por la rama de campana %ld (total) | tanques forzados %ld | zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
+          g_cDeathCamp, g_cAnimForced, g_cZone, g_cZoneForced, g_cRayRetry, g_cRayFixed, g_cWoken);
     g_cZone = g_cZoneForced = g_cAnimForced = 0;
     g_cRayRetry = g_cRayFixed = 0;
     g_cRay = g_cRayHit = g_cRayNone = 0;
@@ -689,6 +715,7 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_call_to(0x5b5c0f, 0x412380, (void *)hkZoneVis);
             patch_call_to(0x55b1b6, 0x558fb0, (void *)hkAnimVis);
             patch_call_to(0x54df13, 0x5e1a50, (void *)hkDeathAnim);
+            patch_call_to(0x5342ab, 0x60d650, (void *)hkDeathIsNet);
             {
                 static const DWORD rs[] = {0x534368, 0x5343b7, 0x534413, 0x534539, 0x535c0c};
                 int q;
@@ -718,6 +745,7 @@ static void load_ini(void)
                   "Activado=1   ; 1 = arreglos de la IA en el coop en red, 0 = IA como sin el plugin\n"
                   "Log=1        ; 1 = diagnostico en SniperElite.CoopIA.log\n"
                   "PensarSiempre=1         ; 1 = los NPC piensan aunque su zona no se vea desde la camara\n"
+                  "MuertesCampana=1        ; 1 = los NPC mueren como en la campana (ragdoll solo con explosiones)\n"
                   "DistanciaPensar=150     ; metros a un jugador\n"
                   "DespertarNPC=0          ; 1 = hace aparecer a los NPC aun no aparecidos (NO usar: los saca todos)\n"
                   "DistanciaDespertar=50   ; metros\n"
@@ -731,6 +759,7 @@ static void load_ini(void)
     g_wakeDist = GetPrivateProfileIntA("IA", "DistanciaDespertar", 50, g_ini);
     g_rayFix = GetPrivateProfileIntA("IA", "VistaAlCuerpo", 1, g_ini);
     g_think = GetPrivateProfileIntA("IA", "PensarSiempre", 1, g_ini);
+    g_deathCamp = GetPrivateProfileIntA("IA", "MuertesCampana", 1, g_ini);
     g_thinkDist = GetPrivateProfileIntA("IA", "DistanciaPensar", 150, g_ini);
 }
 
