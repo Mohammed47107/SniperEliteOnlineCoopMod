@@ -320,6 +320,13 @@ static DWORD trk_get(BYTE *o)
 static volatile LONG g_cGate, g_cGateYes, g_cNpcUpd, g_c5519, g_c5519Yes, g_c5517, g_c5517Yes;
 static volatile LONG g_cV68, g_cV68Yes, g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes;
 static PFN_B0 oV68, oV12c, oV134;
+/* ia11: otra entrada a la misma actualizacion: el adaptador 0x553240 (ecx -= [ecx-4]; jmp 0x552950), en la
+ * vtabla 0x715ea4. Sin esto, los NPC que entran por ahi no tienen g_curNpc y no se les aplican los arreglos. */
+static void __fastcall hkNpcUpd(BYTE *o, void *u);
+static void __fastcall hkNpcUpdThunk(BYTE *c, void *u)
+{
+    hkNpcUpd(c - *(int *)(c - 4), u);
+}
 static char __fastcall hkGate(BYTE *o, void *u)
 {
     char r = ((PFN_B0)0x57baa0)(o, u);
@@ -640,6 +647,7 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_call_to(0x5b664a, 0x61e3f0, (void *)hkRay);
             patch_call_to(0x546b4c, 0x57baa0, (void *)hkGate);
             patch_call_to(0x546b5b, 0x552950, (void *)hkNpcUpd);
+            patch_ptr(0x715ea4, 0x553240, (void *)hkNpcUpdThunk);
             patch_call_to(0x552f25, 0x5519d0, (void *)hk5519);
             patch_call_to(0x552eb9, 0x551710, (void *)hk5517);
             patch_vslot(0x714b98 + 0x68, &oV68, (void *)hkV68);
