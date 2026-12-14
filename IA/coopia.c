@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia6"
+#define IA_VERSION "ia7"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -289,6 +289,29 @@ static void patch_ptr(DWORD at, DWORD expect, void *fn)
  * siempre da no). Dentro, antes de llegar al cerebro (+0x14 del objeto de 0xd8), hay salidas por los
  * metodos del NPC +0x68, +0x12c (-> +0x170), +0x134 (-> +0x158) y por 0x5519d0 / 0x551710. Se cuentan todas. */
 typedef char (__fastcall *PFN_B0)(BYTE *, void *);
+/* ia7: ruta de cada NPC dentro de 0x552950 (bits): 1 entra, 2 dormido (+0x68), 4 muerto (+0x16c),
+ * 8 vivo (+0x164), 0x10 +0xa4 si (rama sin cerebro), 0x20 +0xa4 no, 0x40 llega a 0x552350, 0x80 y da si,
+ * 0x100 llega a 0x5519d0, 0x200 y da si, 0x400 cerebro actualizado */
+static BYTE *g_curNpc;
+static DWORD g_curBits;
+typedef struct { BYTE *o; DWORD bits; } TRK;
+static TRK g_trk[512];
+static void trk_set(BYTE *o, DWORD bits)
+{
+    unsigned h = ((DWORD)o >> 4) & 511, k;
+    for (k = 0; k < 512; k++, h = (h + 1) & 511)
+        if (g_trk[h].o == o || !g_trk[h].o) { g_trk[h].o = o; g_trk[h].bits = bits; return; }
+}
+static DWORD trk_get(BYTE *o)
+{
+    unsigned h = ((DWORD)o >> 4) & 511, k;
+    for (k = 0; k < 512; k++, h = (h + 1) & 511) {
+        if (g_trk[h].o == o) return g_trk[h].bits;
+        if (!g_trk[h].o) break;
+    }
+    return 0;
+}
+#define TRK(o, b) do { if ((BYTE *)(o) == g_curNpc) g_curBits |= (b); } while (0)
 static volatile LONG g_cGate, g_cGateYes, g_cNpcUpd, g_c5519, g_c5519Yes, g_c5517, g_c5517Yes;
 static volatile LONG g_cV68, g_cV68Yes, g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes;
 static PFN_B0 oV68, oV12c, oV134;
@@ -347,11 +370,15 @@ static void __fastcall hkNpcUpd(BYTE *o, void *u)
             }
         }
     }
+    g_curNpc = o - 0x284; g_curBits = 1;
     ((void (__fastcall *)(BYTE *, void *))0x552950)(o, u);
+    trk_set(o - 0x284, g_curBits);
+    g_curNpc = NULL;
 }
 static char __fastcall hk5519(BYTE *o, void *u)
 {
     char r = ((PFN_B0)0x5519d0)(o, u);
+    TRK(o, r ? 0x300 : 0x100);
     InterlockedIncrement(&g_c5519);
     if (r) InterlockedIncrement(&g_c5519Yes);
     return r;
@@ -366,6 +393,7 @@ static char __fastcall hk5517(BYTE *o, void *u)
 static char __fastcall hkV68(BYTE *o, void *u)
 {
     char r = oV68(o, u);
+    if (r) TRK(o, 2);
     InterlockedIncrement(&g_cV68);
     if (r) InterlockedIncrement(&g_cV68Yes);
     return r;
@@ -404,6 +432,12 @@ static void __fastcall hkSleep(BYTE *o, void *u, int on)
         logf_("dormir NPC guid %lu: %s (antes %lu, ahora %lu) llamado desde %p | modo %ld",
               ent_guid(o), (on & 0xff) ? "DUERME" : "despierta", before, *(DWORD *)(o + 0xc) & 1, ret, *(long *)0x7e33b0);
 }
+
+static PFN_B0 oVa4, oV164, oV16c;
+static char __fastcall hkVa4(BYTE *o, void *u) { char r = oVa4(o, u); TRK(o, r ? 0x10 : 0x20); return r; }
+static char __fastcall hkV164(BYTE *o, void *u) { TRK(o, 8); return oV164(o, u); }
+static char __fastcall hkV16c(BYTE *o, void *u) { TRK(o, 4); return oV16c(o, u); }
+static char __fastcall hk552350(BYTE *o, void *u) { char r = ((PFN_B0)0x552350)(o, u); TRK(o, r ? 0xc0 : 0x40); return r; }
 
 static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
 {
@@ -447,8 +481,8 @@ static void npc_cb(BYTE *o, DWORD key, void *ctx)
     if (bi < 0 || best > 80.f) return;
     st->cerca++;
     if (st->cerca > 12) return;
-    logf_("  NPC %p vt %08lx guid %lu a %.0f m de J%d | dormido %lu | estado %ld/%ld actitud %ld vista %ld | vision 1000 %.2f 1001 %.2f | visto hace 1000 %.1f s 1001 %.1f s | sigue a %ld",
-          o, *(DWORD *)o, ent_guid(o), best, bi, *(DWORD *)(o + 0xc) & 1, *(long *)(o + 0x2f8), *(long *)(o + 0x2fc), *(long *)(o + 0xec),
+    logf_("  NPC %p vt %08lx guid %lu a %.0f m de J%d | dormido %lu ruta %03lx | estado %ld/%ld actitud %ld vista %ld | vision 1000 %.2f 1001 %.2f | visto hace 1000 %.1f s 1001 %.1f s | sigue a %ld",
+          o, *(DWORD *)o, ent_guid(o), best, bi, *(DWORD *)(o + 0xc) & 1, trk_get(o), *(long *)(o + 0x2f8), *(long *)(o + 0x2fc), *(long *)(o + 0xec),
           *(long *)(o + 0xdc), *(float *)(o + 0x44), *(float *)(o + 0x48),
           *(float *)0x76833c - *(float *)(o + 0x50), *(float *)0x76833c - *(float *)(o + 0x4c), *(long *)(o + 0x2f0));
 }
@@ -548,6 +582,10 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_vslot(0x714b98 + 0x12c, &oV12c, (void *)hkV12c);
             patch_vslot(0x714b98 + 0x134, &oV134, (void *)hkV134);
             patch_vslot(0x714b98 + 0x8c, (PFN_B0 *)&oSleep, (void *)hkSleep);
+            patch_vslot(0x714b98 + 0xa4, &oVa4, (void *)hkVa4);
+            patch_vslot(0x714b98 + 0x164, &oV164, (void *)hkV164);
+            patch_vslot(0x714b98 + 0x16c, &oV16c, (void *)hkV16c);
+            patch_call_to(0x552c69, 0x552350, (void *)hk552350);
             {
                 PFN_B0 dummy;
                 if (*(DWORD *)0x72104c == 0x5aa5d0) patch_vslot(0x72104c, &dummy, (void *)hkBrAct);
