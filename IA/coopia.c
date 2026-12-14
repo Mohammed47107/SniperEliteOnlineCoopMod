@@ -21,7 +21,7 @@
 #include <stdarg.h>
 #include <math.h>
 
-#define IA_VERSION "ia1"
+#define IA_VERSION "ia2"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -145,6 +145,44 @@ static float __fastcall hkVisFactor(BYTE *target, void *unused, void *npcPos)
     return r;
 }
 
+/* ia2: puntos de control dentro de la vision (0x5b5bd0), para ver en que filtro se descarta al jugador */
+static volatile LONG g_cVision, g_cHostile, g_cHostileYes, g_cHostileT1, g_cHostileT1Yes, g_cFlag, g_cFlagYes, g_cGuid, g_cGuid1000;
+static volatile LONG g_guidSeen[8];
+typedef void (__fastcall *PFN_VISION)(void *, void *, void *, void *, int);
+static void __fastcall hkVision(void *vis, void *unused, void *a, void *b, int c)
+{
+    InterlockedIncrement(&g_cVision);
+    ((PFN_VISION)0x5b5bd0)(vis, unused, a, b, c);
+}
+typedef char (__fastcall *PFN_HOSTILE)(void *, void *, long);
+static char __fastcall hkHostile(void *npc, void *unused, long team)
+{
+    char r = ((PFN_HOSTILE)0x57bad0)(npc, unused, team);
+    InterlockedIncrement(&g_cHostile);
+    if (r) InterlockedIncrement(&g_cHostileYes);
+    if (team == 1) { InterlockedIncrement(&g_cHostileT1); if (r) InterlockedIncrement(&g_cHostileT1Yes); }
+    return r;
+}
+typedef char (__fastcall *PFN_PFLAG)(void *, void *);
+static char __fastcall hkPFlag(void *cand, void *unused)
+{
+    char r = ((PFN_PFLAG)0x56c540)(cand, unused);
+    InterlockedIncrement(&g_cFlag);
+    if (r) InterlockedIncrement(&g_cFlagYes);
+    return r;
+}
+static void *__cdecl hkGuidLookup(DWORD guid)
+{
+    int i;
+    InterlockedIncrement(&g_cGuid);
+    if (guid == 1000 || guid == 1001) InterlockedIncrement(&g_cGuid1000);
+    for (i = 0; i < 8; i++) {
+        if ((DWORD)g_guidSeen[i] == guid) break;
+        if (!g_guidSeen[i]) { g_guidSeen[i] = (LONG)guid; break; }
+    }
+    return ((void *(__cdecl *)(DWORD))0x50ed50)(guid);
+}
+
 static void patch_call_to(DWORD at, DWORD expect, void *fn)
 {
     BYTE *p = (BYTE *)at;
@@ -182,17 +220,18 @@ static void npc_cb(BYTE *o, DWORD key, void *ctx)
           *(float *)0x76833c - *(float *)(o + 0x50), *(float *)0x76833c - *(float *)(o + 0x4c), *(long *)(o + 0x2f0));
 }
 
+static int g_dumps;
 static void dump(void)
 {
-    static const DWORD lists[] = {0x75a340, 0x75a378, 0x75a390, 0x75a35c};
+    static const DWORD lists[] = {0x75a340, 0x75a378, 0x75a390, 0x75a35c, 0x75a354};
     NPCSTAT st = {0, 0, 0};
     int i, k;
     g_npl = 0;
-    for (k = 0; k < 4; k++) list_each(lists[k], find_player_cb, NULL);
+    for (k = 0; k < 5; k++) list_each(lists[k], find_player_cb, NULL);
     logf_("--- mision %ld, reloj %.1f, %d jugadores", *(long *)0x757530, *(float *)0x76833c, g_npl);
     for (i = 0; i < g_npl; i++) {
-        int inl[4];
-        for (k = 0; k < 4; k++) {
+        int inl[5];
+        for (k = 0; k < 5; k++) {
             DWORD *l = (DWORD *)lists[k], **bk;
             int b, n;
             inl[k] = 0;
@@ -205,10 +244,10 @@ static void dump(void)
                     if ((BYTE *)node[0] == g_pl[i].o) { inl[k] = 1; break; }
             }
         }
-        logf_("J%d %p guid %lu pos (%.1f, %.1f, %.1f) equipo %ld estado %ld bandera238 %08lx | listas 340:%d 378:%d 390:%d 35c:%d",
+        logf_("J%d %p guid %lu pos (%.1f, %.1f, %.1f) equipo %ld estado %ld bandera238 %08lx | listas 340:%d 378:%d 390:%d 35c:%d 354:%d",
               i, g_pl[i].o, g_pl[i].guid, g_pl[i].pos[0], g_pl[i].pos[1], g_pl[i].pos[2],
               *(long *)(g_pl[i].o + 8), *(long *)(g_pl[i].o + 0x2e0), *(DWORD *)(g_pl[i].o + 0x238),
-              inl[0], inl[1], inl[2], inl[3]);
+              inl[0], inl[1], inl[2], inl[3], inl[4]);
     }
     for (i = 0; i < MAXP; i++)
         if (g_vis[i].guid) {
@@ -216,6 +255,13 @@ static void dump(void)
                   g_vis[i].last, g_vis[i].minv, g_vis[i].maxv, g_vis[i].n);
             g_vis[i].n = 0;
         }
+    logf_("vision: %ld llamadas | bando hostil %ld (si %ld), equipo 1: %ld (si %ld) | bandera jugador %ld (si %ld) | busqueda id %ld (1000/1001: %ld) ids %ld %ld %ld %ld %ld %ld %ld %ld | personajes en 354: %d",
+          g_cVision, g_cHostile, g_cHostileYes, g_cHostileT1, g_cHostileT1Yes, g_cFlag, g_cFlagYes, g_cGuid, g_cGuid1000,
+          g_guidSeen[0], g_guidSeen[1], g_guidSeen[2], g_guidSeen[3], g_guidSeen[4], g_guidSeen[5], g_guidSeen[6], g_guidSeen[7],
+          list_each(0x75a354, NULL, NULL));
+    g_cVision = g_cHostile = g_cHostileYes = g_cHostileT1 = g_cHostileT1Yes = g_cFlag = g_cFlagYes = g_cGuid = g_cGuid1000 = 0;
+    for (i = 0; i < 8; i++) g_guidSeen[i] = 0;
+    if (++g_dumps % 5) return;
     list_each(0x75a35c, npc_cb, &st);
     logf_("NPC con IA: %d (%d en alerta, %d cerca de un jugador)", st.total, st.alert, st.cerca);
 }
@@ -229,6 +275,10 @@ static DWORD WINAPI worker(LPVOID unused)
         if (!g_on) continue;
         if (!patched) {
             patch_call_to(0x5b630f, 0x56d320, (void *)hkVisFactor);
+            patch_call_to(0x5b4483, 0x5b5bd0, (void *)hkVision);
+            patch_call_to(0x5b6020, 0x57bad0, (void *)hkHostile);
+            patch_call_to(0x5b6049, 0x56c540, (void *)hkPFlag);
+            patch_call_to(0x5b60c9, 0x50ed50, (void *)hkGuidLookup);
             patched = 1;
         }
         if (g_log && is_coop_net()) dump();
