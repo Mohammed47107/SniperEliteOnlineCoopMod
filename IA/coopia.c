@@ -22,13 +22,13 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia8"
+#define IA_VERSION "ia9"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
 
 static char g_dir[MAX_PATH], g_ini[MAX_PATH], g_logPath[MAX_PATH];
-static int g_on = 1, g_log = 1, g_wake = 1, g_wakeDist = 50, g_rayFix = 1;
+static int g_on = 1, g_log = 1, g_wake = 0, g_wakeDist = 50, g_rayFix = 1, g_think = 1, g_thinkDist = 150;
 static CRITICAL_SECTION g_cs;
 
 static void logf_(const char *fmt, ...)
@@ -431,6 +431,23 @@ static PFN_B0 oVa4, oV164, oV16c;
 static char __fastcall hkVa4(BYTE *o, void *u) { char r = oVa4(o, u); TRK(o, r ? 0x10 : 0x20); return r; }
 static char __fastcall hkV164(BYTE *o, void *u) { TRK(o, 8); return oV164(o, u); }
 static char __fastcall hkV16c(BYTE *o, void *u) { TRK(o, 4); return oV16c(o, u); }
+/* ia9, ARREGLO A': 0x552350 deja pensar a un NPC tranquilo solo si su zona se ve desde una camara activa
+ * (0x412380 -> bits de 0x768ae4). En red eso falla aunque el jugador este al lado. Con PensarSiempre, si
+ * hay un jugador a menos de DistanciaPensar m, la respuesta es si. */
+static volatile LONG g_cZone, g_cZoneForced;
+static char __cdecl hkZoneVis(void *a)
+{
+    char r = ((char (__cdecl *)(void *))0x412380)(a);
+    InterlockedIncrement(&g_cZone);
+    if (!r && g_think && g_curNpc && is_coop_net()) {
+        float p[3];
+        if (ent_pos(g_curNpc, p) && player_near(p, (float)g_thinkDist, NULL)) {
+            InterlockedIncrement(&g_cZoneForced);
+            r = 1;
+        }
+    }
+    return r;
+}
 static char __fastcall hk552350(BYTE *o, void *u) { char r = ((PFN_B0)0x552350)(o, u); TRK(o, r ? 0xc0 : 0x40); return r; }
 
 static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
@@ -551,7 +568,9 @@ static void dump(void)
           g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes);
     g_cGate = g_cGateYes = g_cNpcUpd = g_cV68 = g_cV68Yes = g_c5519 = g_c5519Yes = g_c5517 = g_c5517Yes = 0;
     g_cV12c = g_cV12cYes = g_cV134 = g_cV134Yes = g_cBrAct = g_cBrActYes = 0;
-    logf_("arreglos: rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)", g_cRayRetry, g_cRayFixed, g_cWoken);
+    logf_("arreglos: zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
+          g_cZone, g_cZoneForced, g_cRayRetry, g_cRayFixed, g_cWoken);
+    g_cZone = g_cZoneForced = 0;
     g_cRayRetry = g_cRayFixed = 0;
     g_cRay = g_cRayHit = g_cRayNone = 0;
     for (i = 0; i < 6; i++) g_rayHitIds[i] = g_rayHitN[i] = 0;
@@ -595,6 +614,7 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_vslot(0x714b98 + 0x164, &oV164, (void *)hkV164);
             patch_vslot(0x714b98 + 0x16c, &oV16c, (void *)hkV16c);
             patch_call_to(0x552c69, 0x552350, (void *)hk552350);
+            patch_call_to(0x552531, 0x412380, (void *)hkZoneVis);
             {
                 PFN_B0 dummy;
                 if (*(DWORD *)0x72104c == 0x5aa5d0) patch_vslot(0x72104c, &dummy, (void *)hkBrAct);
@@ -617,7 +637,9 @@ static void load_ini(void)
                   "[IA]\n"
                   "Activado=1   ; 1 = arreglos de la IA en el coop en red, 0 = IA como sin el plugin\n"
                   "Log=1        ; 1 = diagnostico en SniperElite.CoopIA.log\n"
-                  "DespertarNPC=1          ; 1 = despierta a los NPC dormidos cuando un jugador se acerca\n"
+                  "PensarSiempre=1         ; 1 = los NPC piensan aunque su zona no se vea desde la camara\n"
+                  "DistanciaPensar=150     ; metros a un jugador\n"
+                  "DespertarNPC=0          ; 1 = hace aparecer a los NPC aun no aparecidos (NO usar: los saca todos)\n"
                   "DistanciaDespertar=50   ; metros\n"
                   "VistaAlCuerpo=1         ; 1 = si la vista del NPC al jugador no toca nada, se repite al pecho\n", f);
             fclose(f);
@@ -625,9 +647,11 @@ static void load_ini(void)
     }
     g_on = GetPrivateProfileIntA("IA", "Activado", 1, g_ini);
     g_log = GetPrivateProfileIntA("IA", "Log", 1, g_ini);
-    g_wake = GetPrivateProfileIntA("IA", "DespertarNPC", 1, g_ini);
+    g_wake = GetPrivateProfileIntA("IA", "DespertarNPC", 0, g_ini);
     g_wakeDist = GetPrivateProfileIntA("IA", "DistanciaDespertar", 50, g_ini);
     g_rayFix = GetPrivateProfileIntA("IA", "VistaAlCuerpo", 1, g_ini);
+    g_think = GetPrivateProfileIntA("IA", "PensarSiempre", 1, g_ini);
+    g_thinkDist = GetPrivateProfileIntA("IA", "DistanciaPensar", 150, g_ini);
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
@@ -644,7 +668,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         snprintf(g_logPath, sizeof g_logPath, "%sSniperElite.CoopIA.log", g_dir);
         load_ini();
         DeleteFileA(g_logPath);
-        logf_("SniperElite.CoopIA %s: %s, log %s | despertar %d (%d m) | vista al cuerpo %d", IA_VERSION, g_on ? "activado" : "DESACTIVADO", g_log ? "si" : "no", g_wake, g_wakeDist, g_rayFix);
+        logf_("SniperElite.CoopIA %s: %s, log %s | pensar siempre %d (%d m) | vista al cuerpo %d | despertar %d", IA_VERSION, g_on ? "activado" : "DESACTIVADO", g_log ? "si" : "no", g_think, g_thinkDist, g_rayFix, g_wake);
         if (g_on) CloseHandle(CreateThread(NULL, 0, worker, NULL, 0, NULL));
     }
     return TRUE;
