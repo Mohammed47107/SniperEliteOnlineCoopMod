@@ -214,6 +214,27 @@ static void __fastcall hkSenses(BYTE *se, void *unused, void *a, void *b)
     if (se && !IsBadReadPtr(se + 0x468, 4) && !*(void **)(se + 0x468)) InterlockedIncrement(&g_cSensesNoVis);
     ((PFN_SENSES)0x5b4460)(se, unused, a, b);
 }
+
+/* ia3: rayo de linea de vista de la vision (0x61e3f0(rayo, id del objetivo, 1) en 0x5b664a): el resultado
+ * +8 es el id de lo que toco primero; si es el jugador, el NPC lo ve de verdad (0x5b669c). */
+static volatile LONG g_cRay, g_cRayHit, g_cRayNone;
+static volatile LONG g_rayHitIds[6], g_rayHitN[6];
+static BYTE *__cdecl hkRay(void *ray, DWORD target, int f)
+{
+    BYTE *r = ((BYTE *(__cdecl *)(void *, DWORD, int))0x61e3f0)(ray, target, f);
+    if (target == 1000 || target == 1001) {
+        DWORD hit = (r && !IsBadReadPtr(r + 8, 4)) ? *(DWORD *)(r + 8) : 0xffffffff;
+        int i;
+        InterlockedIncrement(&g_cRay);
+        if (hit == target) InterlockedIncrement(&g_cRayHit);
+        else if (!hit || hit == 0xffffffff) InterlockedIncrement(&g_cRayNone);
+        for (i = 0; i < 6; i++) {
+            if ((DWORD)g_rayHitIds[i] == hit) { InterlockedIncrement(&g_rayHitN[i]); break; }
+            if (!g_rayHitIds[i]) { g_rayHitIds[i] = (LONG)hit; g_rayHitN[i] = 1; break; }
+        }
+    }
+    return r;
+}
 static void patch_ptr(DWORD at, DWORD expect, void *fn)
 {
     DWORD old;
@@ -301,6 +322,11 @@ static void dump(void)
           list_each(0x75a354, NULL, NULL));
     logf_("cerebros: %ld actualizaciones (sin cuerpo %ld) | cuerpo +24 %ld, +30 %ld, +4c %ld | vtablas %08lx %08lx %08lx %08lx | sentidos %ld (sin vision %ld)",
           g_cBrain, g_cBrainNoBody, g_cB24, g_cB30, g_cB4c, g_bodyVt[0], g_bodyVt[1], g_bodyVt[2], g_bodyVt[3], g_cSenses, g_cSensesNoVis);
+    logf_("linea de vista al jugador: %ld rayos, %ld lo tocan, %ld sin choque | tocados: %lu x%ld, %lu x%ld, %lu x%ld, %lu x%ld",
+          g_cRay, g_cRayHit, g_cRayNone, g_rayHitIds[0], g_rayHitN[0], g_rayHitIds[1], g_rayHitN[1],
+          g_rayHitIds[2], g_rayHitN[2], g_rayHitIds[3], g_rayHitN[3]);
+    g_cRay = g_cRayHit = g_cRayNone = 0;
+    for (i = 0; i < 6; i++) g_rayHitIds[i] = g_rayHitN[i] = 0;
     g_cBrain = g_cBrainNoBody = g_cB24 = g_cB30 = g_cB4c = g_cSenses = g_cSensesNoVis = 0;
     g_cVision = g_cHostile = g_cHostileYes = g_cHostileT1 = g_cHostileT1Yes = g_cFlag = g_cFlagYes = g_cGuid = g_cGuid1000 = 0;
     for (i = 0; i < 8; i++) g_guidSeen[i] = 0;
@@ -324,6 +350,7 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_call_to(0x5b60c9, 0x50ed50, (void *)hkGuidLookup);
             patch_ptr(0x72105c, 0x5a8df0, (void *)hkBrain);
             patch_call_to(0x5a8fd8, 0x5b4460, (void *)hkSenses);
+            patch_call_to(0x5b664a, 0x61e3f0, (void *)hkRay);
             patched = 1;
         }
         if (g_log && is_coop_net()) dump();
