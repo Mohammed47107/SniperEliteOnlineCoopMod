@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia9"
+#define IA_VERSION "ia10"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -639,6 +639,9 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_vslot(0x714b98 + 0x16c, &oV16c, (void *)hkV16c);
             patch_call_to(0x552c69, 0x552350, (void *)hk552350);
             patch_call_to(0x552531, 0x412380, (void *)hkZoneVis);
+            /* ia10: la vision (0x5b5bd0) repite la misma comprobacion de zona en 0x5b5c0f; si falla usa un modo
+             * reducido que no mira a los personajes. Va dentro de la actualizacion del NPC, asi que g_curNpc vale. */
+            patch_call_to(0x5b5c0f, 0x412380, (void *)hkZoneVis);
             {
                 PFN_B0 dummy;
                 if (*(DWORD *)0x72104c == 0x5aa5d0) patch_vslot(0x72104c, &dummy, (void *)hkBrAct);
