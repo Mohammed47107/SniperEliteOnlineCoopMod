@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia4"
+#define IA_VERSION "ia5"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -222,7 +222,8 @@ static volatile LONG g_cRay, g_cRayHit, g_cRayNone;
 static volatile LONG g_rayHitIds[6], g_rayHitN[6];
 /* ia4: los ultimos rayos al jugador, con origen (+0), direccion (+0xc) y lo que tocaron, para ver si
  * los que no chocan con nada se quedan cortos o apuntan a otro lado. */
-typedef struct { float o[3], d[3]; DWORD hit; } RAYREC;
+typedef struct { float o[3], d[3], len; DWORD ign, hit; } RAYREC;
+static float g_p0[3]; /* posicion del J0 en el ultimo volcado */
 static RAYREC g_rayLast[6];
 static volatile LONG g_rayLastN;
 static BYTE *__cdecl hkRay(void *ray, DWORD target, int f)
@@ -231,10 +232,16 @@ static BYTE *__cdecl hkRay(void *ray, DWORD target, int f)
     if (target == 1000 || target == 1001) {
         DWORD hit = (r && !IsBadReadPtr(r + 8, 4)) ? *(DWORD *)(r + 8) : 0xffffffff;
         int i;
-        RAYREC *rr = &g_rayLast[InterlockedIncrement(&g_rayLastN) % 6];
-        memcpy(rr->o, ray, 12);
-        memcpy(rr->d, (BYTE *)ray + 0xc, 12);
-        rr->hit = hit;
+        float *ro = (float *)ray;
+        float dx = ro[0] - g_p0[0], dy = ro[1] - g_p0[1], dz = ro[2] - g_p0[2];
+        if (dx * dx + dy * dy + dz * dz < 50.f * 50.f) { /* ia5: solo rayos de NPC a menos de 50 m */
+            RAYREC *rr = &g_rayLast[InterlockedIncrement(&g_rayLastN) % 6];
+            memcpy(rr->o, ray, 12);
+            memcpy(rr->d, (BYTE *)ray + 0xc, 12);
+            rr->len = *(float *)((BYTE *)ray + 0x1c);
+            rr->ign = *(DWORD *)((BYTE *)ray + 0x18);
+            rr->hit = hit;
+        }
         InterlockedIncrement(&g_cRay);
         if (hit == target) InterlockedIncrement(&g_cRayHit);
         else if (!hit || hit == 0xffffffff) InterlockedIncrement(&g_cRayNone);
@@ -317,6 +324,21 @@ static char __fastcall hkBrAct(BYTE *br, void *u)
     if (r) InterlockedIncrement(&g_cBrActYes);
     return r;
 }
+/* ia5: metodo +0x8c del NPC (0x54eb70 -> 0x57bbc0): con 1 lo "duerme" (bit 0 de +0xc, que hace saltar
+ * toda su actualizacion en 0x5529d5), con 0 lo despierta. Se anota quien lo llama. */
+typedef void (__fastcall *PFN_SLEEP)(BYTE *, void *, int);
+static PFN_SLEEP oSleep;
+static volatile LONG g_sleepLogs;
+static void __fastcall hkSleep(BYTE *o, void *u, int on)
+{
+    DWORD before = (o && !IsBadReadPtr(o + 0xc, 4)) ? *(DWORD *)(o + 0xc) & 1 : 9;
+    void *ret = __builtin_return_address(0);
+    oSleep(o, u, on);
+    if (g_log && InterlockedIncrement(&g_sleepLogs) <= 400)
+        logf_("dormir NPC guid %lu: %s (antes %lu, ahora %lu) llamado desde %p | modo %ld",
+              ent_guid(o), (on & 0xff) ? "DUERME" : "despierta", before, *(DWORD *)(o + 0xc) & 1, ret, *(long *)0x7e33b0);
+}
+
 static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
 {
     DWORD old;
@@ -340,7 +362,7 @@ static void patch_call_to(DWORD at, DWORD expect, void *fn)
     VirtualProtect(p, 5, old, &old);
 }
 
-typedef struct { int cerca, total, alert; } NPCSTAT;
+typedef struct { int cerca, total, alert, dorm; } NPCSTAT;
 static void npc_cb(BYTE *o, DWORD key, void *ctx)
 {
     NPCSTAT *st = (NPCSTAT *)ctx;
@@ -350,6 +372,7 @@ static void npc_cb(BYTE *o, DWORD key, void *ctx)
     st->total++;
     if (IsBadReadPtr(o, 0x330)) return;
     if (*(long *)(o + 0x2f8) == 2) st->alert++;
+    if (*(DWORD *)(o + 0xc) & 1) st->dorm++;
     if (!ent_pos(o, p)) return;
     for (i = 0; i < g_npl; i++) {
         float d = dist3(p, g_pl[i].pos);
@@ -358,8 +381,8 @@ static void npc_cb(BYTE *o, DWORD key, void *ctx)
     if (bi < 0 || best > 80.f) return;
     st->cerca++;
     if (st->cerca > 12) return;
-    logf_("  NPC %p vt %08lx guid %lu a %.0f m de J%d | estado %ld/%ld actitud %ld vista %ld | vision 1000 %.2f 1001 %.2f | visto hace 1000 %.1f s 1001 %.1f s | sigue a %ld",
-          o, *(DWORD *)o, ent_guid(o), best, bi, *(long *)(o + 0x2f8), *(long *)(o + 0x2fc), *(long *)(o + 0xec),
+    logf_("  NPC %p vt %08lx guid %lu a %.0f m de J%d | dormido %lu | estado %ld/%ld actitud %ld vista %ld | vision 1000 %.2f 1001 %.2f | visto hace 1000 %.1f s 1001 %.1f s | sigue a %ld",
+          o, *(DWORD *)o, ent_guid(o), best, bi, *(DWORD *)(o + 0xc) & 1, *(long *)(o + 0x2f8), *(long *)(o + 0x2fc), *(long *)(o + 0xec),
           *(long *)(o + 0xdc), *(float *)(o + 0x44), *(float *)(o + 0x48),
           *(float *)0x76833c - *(float *)(o + 0x50), *(float *)0x76833c - *(float *)(o + 0x4c), *(long *)(o + 0x2f0));
 }
@@ -368,11 +391,12 @@ static int g_dumps;
 static void dump(void)
 {
     static const DWORD lists[] = {0x75a340, 0x75a378, 0x75a390, 0x75a35c, 0x75a354};
-    NPCSTAT st = {0, 0, 0};
+    NPCSTAT st = {0, 0, 0, 0};
     int i, k;
     g_npl = 0;
     for (k = 0; k < 5; k++) list_each(lists[k], find_player_cb, NULL);
     logf_("--- mision %ld, reloj %.1f, %d jugadores", *(long *)0x757530, *(float *)0x76833c, g_npl);
+    if (g_npl) memcpy(g_p0, g_pl[0].pos, 12);
     for (i = 0; i < g_npl; i++) {
         int inl[5];
         for (k = 0; k < 5; k++) {
@@ -410,10 +434,11 @@ static void dump(void)
           g_rayHitIds[2], g_rayHitN[2], g_rayHitIds[3], g_rayHitN[3]);
     for (i = 0; i < 6 && i < g_rayLastN; i++) {
         RAYREC *rr = &g_rayLast[i];
-        float e[3], dl = sqrtf(rr->d[0] * rr->d[0] + rr->d[1] * rr->d[1] + rr->d[2] * rr->d[2]);
-        e[0] = rr->o[0] + rr->d[0]; e[1] = rr->o[1] + rr->d[1]; e[2] = rr->o[2] + rr->d[2];
-        logf_("  rayo origen (%.1f, %.1f, %.1f) fin (%.1f, %.1f, %.1f) largo %.1f | fin a %.2f m de J0 | toco %lu",
-              rr->o[0], rr->o[1], rr->o[2], e[0], e[1], e[2], dl, g_npl ? dist3(e, g_pl[0].pos) : -1.f, rr->hit);
+        float e[3], L = rr->len;
+        e[0] = rr->o[0] + rr->d[0] * L; e[1] = rr->o[1] + rr->d[1] * L; e[2] = rr->o[2] + rr->d[2] * L;
+        logf_("  rayo de %lu origen (%.1f, %.1f, %.1f) fin (%.1f, %.1f, %.1f) largo %.1f | origen a %.1f m y fin a %.2f m de J0 | toco %lu",
+              rr->ign, rr->o[0], rr->o[1], rr->o[2], e[0], e[1], e[2], L,
+              g_npl ? dist3(rr->o, g_pl[0].pos) : -1.f, g_npl ? dist3(e, g_pl[0].pos) : -1.f, rr->hit);
     }
     g_rayLastN = 0;
     logf_("actualizacion NPC: puerta %ld (si %ld, byte768be4 %d) | entra %ld | +68 %ld (si %ld) | 5519d0 %ld (si %ld) | 551710 %ld (si %ld) | +12c %ld (si %ld) | +134 %ld (si %ld) | cerebro activo %ld (si %ld)",
@@ -428,7 +453,7 @@ static void dump(void)
     for (i = 0; i < 8; i++) g_guidSeen[i] = 0;
     if (++g_dumps % 5) return;
     list_each(0x75a35c, npc_cb, &st);
-    logf_("NPC con IA: %d (%d en alerta, %d cerca de un jugador)", st.total, st.alert, st.cerca);
+    logf_("NPC con IA: %d (%d en alerta, %d dormidos, %d cerca de un jugador)", st.total, st.alert, st.dorm, st.cerca);
 }
 
 static DWORD WINAPI worker(LPVOID unused)
@@ -454,6 +479,7 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_vslot(0x714b98 + 0x68, &oV68, (void *)hkV68);
             patch_vslot(0x714b98 + 0x12c, &oV12c, (void *)hkV12c);
             patch_vslot(0x714b98 + 0x134, &oV134, (void *)hkV134);
+            patch_vslot(0x714b98 + 0x8c, (PFN_B0 *)&oSleep, (void *)hkSleep);
             {
                 PFN_B0 dummy;
                 if (*(DWORD *)0x72104c == 0x5aa5d0) patch_vslot(0x72104c, &dummy, (void *)hkBrAct);
