@@ -21,7 +21,7 @@
 #include <stdarg.h>
 #include <math.h>
 
-#define IA_VERSION "ia2"
+#define IA_VERSION "ia3"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -183,6 +183,46 @@ static void *__cdecl hkGuidLookup(DWORD guid)
     return ((void *(__cdecl *)(DWORD))0x50ed50)(guid);
 }
 
+/* ia3: un nivel mas arriba. El cerebro de cada NPC (vtabla 0x721048) se actualiza con su metodo +0x14
+ * (0x5a8df0): sale enseguida si su cuerpo (+0x3c) no cumple ninguno de sus metodos +0x24/+0x30/+0x4c, y
+ * al final llama a los sentidos (0x5b4460, en 0x5a8fd8), que llaman a la vision si existe (+0x468). */
+static volatile LONG g_cBrain, g_cBrainNoBody, g_cB24, g_cB30, g_cB4c, g_cSenses, g_cSensesNoVis;
+static volatile LONG g_bodyVt[6];
+typedef void (__fastcall *PFN_BRAIN)(BYTE *, void *);
+static void __fastcall hkBrain(BYTE *br, void *unused)
+{
+    BYTE *body = br ? *(BYTE **)(br + 0x3c) : NULL;
+    InterlockedIncrement(&g_cBrain);
+    if (!body || IsBadReadPtr(body, 4) || IsBadReadPtr(*(void **)body, 0x50)) InterlockedIncrement(&g_cBrainNoBody);
+    else {
+        DWORD *vt = *(DWORD **)body;
+        int i;
+        if (((char (__fastcall *)(BYTE *, void *))vt[0x24 / 4])(body, 0)) InterlockedIncrement(&g_cB24);
+        if (((char (__fastcall *)(BYTE *, void *))vt[0x30 / 4])(body, 0)) InterlockedIncrement(&g_cB30);
+        if (((char (__fastcall *)(BYTE *, void *))vt[0x4c / 4])(body, 0)) InterlockedIncrement(&g_cB4c);
+        for (i = 0; i < 6; i++) {
+            if ((DWORD)g_bodyVt[i] == (DWORD)vt) break;
+            if (!g_bodyVt[i]) { g_bodyVt[i] = (LONG)vt; break; }
+        }
+    }
+    ((PFN_BRAIN)0x5a8df0)(br, unused);
+}
+typedef void (__fastcall *PFN_SENSES)(BYTE *, void *, void *, void *);
+static void __fastcall hkSenses(BYTE *se, void *unused, void *a, void *b)
+{
+    InterlockedIncrement(&g_cSenses);
+    if (se && !IsBadReadPtr(se + 0x468, 4) && !*(void **)(se + 0x468)) InterlockedIncrement(&g_cSensesNoVis);
+    ((PFN_SENSES)0x5b4460)(se, unused, a, b);
+}
+static void patch_ptr(DWORD at, DWORD expect, void *fn)
+{
+    DWORD old;
+    if (IsBadReadPtr((void *)at, 4) || *(DWORD *)at != expect) { logf_("ERROR: puntero inesperado en %08lx", at); return; }
+    VirtualProtect((void *)at, 4, PAGE_EXECUTE_READWRITE, &old);
+    *(DWORD *)at = (DWORD)fn;
+    VirtualProtect((void *)at, 4, old, &old);
+}
+
 static void patch_call_to(DWORD at, DWORD expect, void *fn)
 {
     BYTE *p = (BYTE *)at;
@@ -259,6 +299,9 @@ static void dump(void)
           g_cVision, g_cHostile, g_cHostileYes, g_cHostileT1, g_cHostileT1Yes, g_cFlag, g_cFlagYes, g_cGuid, g_cGuid1000,
           g_guidSeen[0], g_guidSeen[1], g_guidSeen[2], g_guidSeen[3], g_guidSeen[4], g_guidSeen[5], g_guidSeen[6], g_guidSeen[7],
           list_each(0x75a354, NULL, NULL));
+    logf_("cerebros: %ld actualizaciones (sin cuerpo %ld) | cuerpo +24 %ld, +30 %ld, +4c %ld | vtablas %08lx %08lx %08lx %08lx | sentidos %ld (sin vision %ld)",
+          g_cBrain, g_cBrainNoBody, g_cB24, g_cB30, g_cB4c, g_bodyVt[0], g_bodyVt[1], g_bodyVt[2], g_bodyVt[3], g_cSenses, g_cSensesNoVis);
+    g_cBrain = g_cBrainNoBody = g_cB24 = g_cB30 = g_cB4c = g_cSenses = g_cSensesNoVis = 0;
     g_cVision = g_cHostile = g_cHostileYes = g_cHostileT1 = g_cHostileT1Yes = g_cFlag = g_cFlagYes = g_cGuid = g_cGuid1000 = 0;
     for (i = 0; i < 8; i++) g_guidSeen[i] = 0;
     if (++g_dumps % 5) return;
@@ -279,6 +322,8 @@ static DWORD WINAPI worker(LPVOID unused)
             patch_call_to(0x5b6020, 0x57bad0, (void *)hkHostile);
             patch_call_to(0x5b6049, 0x56c540, (void *)hkPFlag);
             patch_call_to(0x5b60c9, 0x50ed50, (void *)hkGuidLookup);
+            patch_ptr(0x72105c, 0x5a8df0, (void *)hkBrain);
+            patch_call_to(0x5a8fd8, 0x5b4460, (void *)hkSenses);
             patched = 1;
         }
         if (g_log && is_coop_net()) dump();
