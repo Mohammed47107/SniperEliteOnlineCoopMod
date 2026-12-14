@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia7"
+#define IA_VERSION "ia8"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -106,6 +106,10 @@ static int list_each(DWORD list, ENT_CB cb, void *ctx)
 }
 
 #define MAXP 4
+/* posiciones de los jugadores (las deja snap_players en el hilo del plugin) */
+static float g_wp[2][3];
+static int g_wpOk[2];
+static DWORD g_wpGuid[2];
 typedef struct { BYTE *o; DWORD guid; float pos[3]; } PLAYER;
 static PLAYER g_pl[MAXP];
 static int g_npl;
@@ -233,9 +237,10 @@ static BYTE *__cdecl hkRay(void *ray, DWORD target, int f)
         && is_coop_net()) {
         /* ia6, ARREGLO B: el rayo apunta a ~1,6 m sobre los pies del jugador y a menudo pasa sin tocar nada
          * (ni pared ni cuerpo). Se repite apuntando al pecho (1 m) y un poco mas largo; si toca al jugador, vale. */
-        BYTE *pl = ((BYTE *(__cdecl *)(DWORD))0x50ed50)(target);
         float pp[3], *ro = (float *)ray;
-        if (pl && !IsBadReadPtr(pl, 0x400) && ent_pos(pl, pp)) {
+        int pi = (g_wpOk[0] && g_wpGuid[0] == target) ? 0 : (g_wpOk[1] && g_wpGuid[1] == target) ? 1 : -1;
+        if (pi >= 0) {
+            memcpy(pp, g_wp[pi], 12);
             BYTE r2[0x24];
             float dx = pp[0] - ro[0], dy = pp[1] + 1.0f - ro[1], dz = pp[2] - ro[2];
             float L = sqrtf(dx * dx + dy * dy + dz * dz);
@@ -325,21 +330,10 @@ static char __fastcall hkGate(BYTE *o, void *u)
 /* ia6, ARREGLO A: en el coop en red el nivel carga a la mayoria de los NPC dormidos (0x57b5f0 al leer el
  * nivel) y los disparadores que en la campana los despiertan (mensaje 3 -> 0x57bdb5) casi no llegan. Se
  * despierta a cada NPC dormido cuando un jugador (guid 1000/1001) esta a menos de DistanciaDespertar m. */
-static float g_wp[2][3];
-static int g_wpOk[2];
-static float g_wpClock = -1.f;
 static volatile LONG g_cWoken;
-static void refresh_players(void)
-{
-    float c = *(float *)0x76833c;
-    int i;
-    if (c == g_wpClock) return;
-    g_wpClock = c;
-    for (i = 0; i < 2; i++) {
-        BYTE *pl = ((BYTE *(__cdecl *)(DWORD))0x50ed50)(1000 + i);
-        g_wpOk[i] = pl && !IsBadReadPtr(pl, 0x400) && ent_guid(pl) == (DWORD)(1000 + i) && ent_pos(pl, g_wp[i]);
-    }
-}
+/* ia8: la busqueda por id (0x50ed50) no devolvia al jugador; las posiciones las deja el hilo del plugin
+ * cada 0,5 s (snap_players), con la misma lectura de listas que el log. */
+static void refresh_players(void) { }
 static int player_near(const float *p, float dmax, float *dout)
 {
     int i, r = 0;
@@ -487,14 +481,25 @@ static void npc_cb(BYTE *o, DWORD key, void *ctx)
           *(float *)0x76833c - *(float *)(o + 0x50), *(float *)0x76833c - *(float *)(o + 0x4c), *(long *)(o + 0x2f0));
 }
 
+static void snap_players(void)
+{
+    static const DWORD pl_lists[] = {0x75a340, 0x75a378, 0x75a390, 0x75a35c, 0x75a354};
+    int i, k;
+    g_npl = 0;
+    for (k = 0; k < 5; k++) list_each(pl_lists[k], find_player_cb, NULL);
+    for (i = 0; i < 2; i++) {
+        if (i < g_npl) { memcpy(g_wp[i], g_pl[i].pos, 12); g_wpGuid[i] = g_pl[i].guid; }
+        g_wpOk[i] = i < g_npl;
+    }
+}
+
 static int g_dumps;
 static void dump(void)
 {
     static const DWORD lists[] = {0x75a340, 0x75a378, 0x75a390, 0x75a35c, 0x75a354};
     NPCSTAT st = {0, 0, 0, 0};
     int i, k;
-    g_npl = 0;
-    for (k = 0; k < 5; k++) list_each(lists[k], find_player_cb, NULL);
+    snap_players();
     logf_("--- mision %ld, reloj %.1f, %d jugadores", *(long *)0x757530, *(float *)0x76833c, g_npl);
     if (g_npl) memcpy(g_p0, g_pl[0].pos, 12);
     for (i = 0; i < g_npl; i++) {
@@ -560,10 +565,14 @@ static void dump(void)
 
 static DWORD WINAPI worker(LPVOID unused)
 {
-    int patched = 0;
+    int patched = 0, tick = 0;
     (void)unused;
     for (;;) {
-        Sleep(2000);
+        Sleep(500);
+        if (++tick % 4) {
+            if (g_on && patched && is_coop_net()) snap_players();
+            continue;
+        }
         if (!g_on) continue;
         if (!patched) {
             patch_call_to(0x5b630f, 0x56d320, (void *)hkVisFactor);
