@@ -448,8 +448,8 @@ static char __cdecl hkZoneVis(void *a)
     }
     return r;
 }
-/* ia11: la animacion del NPC (0x55b1b6 -> 0x558fb0: zona vista o +0x189 a 0) tambien depende de la camara;
- * si falla no actualiza la pose de apuntado y el arma queda mirando al cielo. Aqui ecx es el NPC. */
+/* ia11: actualizacion de los TANQUES (Snipe_ServerEntity_Tank, codigo 0x558xxx-0x55bxxx): en 0x55b1b6 solo
+ * actuan si 0x558fb0 da si (zona vista desde una camara o +0x189 a 0). Aqui ecx es el tanque. */
 static volatile LONG g_cAnimForced;
 static char __fastcall hkAnimVis(BYTE *npc, void *u)
 {
@@ -592,7 +592,7 @@ static void dump(void)
           g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes);
     g_cGate = g_cGateYes = g_cNpcUpd = g_cV68 = g_cV68Yes = g_c5519 = g_c5519Yes = g_c5517 = g_c5517Yes = 0;
     g_cV12c = g_cV12cYes = g_cV134 = g_cV134Yes = g_cBrAct = g_cBrActYes = 0;
-    logf_("arreglos: animacion forzada %ld | zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
+    logf_("arreglos: tanques forzados %ld | zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
           g_cAnimForced, g_cZone, g_cZoneForced, g_cRayRetry, g_cRayFixed, g_cWoken);
     g_cZone = g_cZoneForced = g_cAnimForced = 0;
     g_cRayRetry = g_cRayFixed = 0;
