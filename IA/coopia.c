@@ -22,13 +22,13 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia5"
+#define IA_VERSION "ia6"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
 
 static char g_dir[MAX_PATH], g_ini[MAX_PATH], g_logPath[MAX_PATH];
-static int g_on = 1, g_log = 1;
+static int g_on = 1, g_log = 1, g_wake = 1, g_wakeDist = 50, g_rayFix = 1;
 static CRITICAL_SECTION g_cs;
 
 static void logf_(const char *fmt, ...)
@@ -218,7 +218,7 @@ static void __fastcall hkSenses(BYTE *se, void *unused, void *a, void *b)
 
 /* ia3: rayo de linea de vista de la vision (0x61e3f0(rayo, id del objetivo, 1) en 0x5b664a): el resultado
  * +8 es el id de lo que toco primero; si es el jugador, el NPC lo ve de verdad (0x5b669c). */
-static volatile LONG g_cRay, g_cRayHit, g_cRayNone;
+static volatile LONG g_cRay, g_cRayHit, g_cRayNone, g_cRayRetry, g_cRayFixed;
 static volatile LONG g_rayHitIds[6], g_rayHitN[6];
 /* ia4: los ultimos rayos al jugador, con origen (+0), direccion (+0xc) y lo que tocaron, para ver si
  * los que no chocan con nada se quedan cortos o apuntan a otro lado. */
@@ -229,6 +229,29 @@ static volatile LONG g_rayLastN;
 static BYTE *__cdecl hkRay(void *ray, DWORD target, int f)
 {
     BYTE *r = ((BYTE *(__cdecl *)(void *, DWORD, int))0x61e3f0)(ray, target, f);
+    if ((target == 1000 || target == 1001) && g_rayFix && r && !IsBadReadPtr(r + 8, 4) && !*(DWORD *)(r + 8)
+        && is_coop_net()) {
+        /* ia6, ARREGLO B: el rayo apunta a ~1,6 m sobre los pies del jugador y a menudo pasa sin tocar nada
+         * (ni pared ni cuerpo). Se repite apuntando al pecho (1 m) y un poco mas largo; si toca al jugador, vale. */
+        BYTE *pl = ((BYTE *(__cdecl *)(DWORD))0x50ed50)(target);
+        float pp[3], *ro = (float *)ray;
+        if (pl && !IsBadReadPtr(pl, 0x400) && ent_pos(pl, pp)) {
+            BYTE r2[0x24];
+            float dx = pp[0] - ro[0], dy = pp[1] + 1.0f - ro[1], dz = pp[2] - ro[2];
+            float L = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (L > 0.5f) {
+                memcpy(r2, ray, sizeof r2);
+                ((float *)r2)[3] = dx / L; ((float *)r2)[4] = dy / L; ((float *)r2)[5] = dz / L;
+                *(float *)(r2 + 0x1c) = L + 0.5f;
+                {
+                    BYTE *q = ((BYTE *(__cdecl *)(void *, DWORD, int))0x61e3f0)(r2, target, f);
+                    InterlockedIncrement(&g_cRayRetry);
+                    if (q && !IsBadReadPtr(q + 8, 4) && *(DWORD *)(q + 8) == target) { InterlockedIncrement(&g_cRayFixed); r = q; }
+                    else r = ((BYTE *(__cdecl *)(void *, DWORD, int))0x61e3f0)(ray, target, f); /* deja el resultado original */
+                }
+            }
+        }
+    }
     if (target == 1000 || target == 1001) {
         DWORD hit = (r && !IsBadReadPtr(r + 8, 4)) ? *(DWORD *)(r + 8) : 0xffffffff;
         int i;
@@ -276,9 +299,54 @@ static char __fastcall hkGate(BYTE *o, void *u)
     if (r) InterlockedIncrement(&g_cGateYes);
     return r;
 }
+/* ia6, ARREGLO A: en el coop en red el nivel carga a la mayoria de los NPC dormidos (0x57b5f0 al leer el
+ * nivel) y los disparadores que en la campana los despiertan (mensaje 3 -> 0x57bdb5) casi no llegan. Se
+ * despierta a cada NPC dormido cuando un jugador (guid 1000/1001) esta a menos de DistanciaDespertar m. */
+static float g_wp[2][3];
+static int g_wpOk[2];
+static float g_wpClock = -1.f;
+static volatile LONG g_cWoken;
+static void refresh_players(void)
+{
+    float c = *(float *)0x76833c;
+    int i;
+    if (c == g_wpClock) return;
+    g_wpClock = c;
+    for (i = 0; i < 2; i++) {
+        BYTE *pl = ((BYTE *(__cdecl *)(DWORD))0x50ed50)(1000 + i);
+        g_wpOk[i] = pl && !IsBadReadPtr(pl, 0x400) && ent_guid(pl) == (DWORD)(1000 + i) && ent_pos(pl, g_wp[i]);
+    }
+}
+static int player_near(const float *p, float dmax, float *dout)
+{
+    int i, r = 0;
+    float best = 1e9f;
+    for (i = 0; i < 2; i++)
+        if (g_wpOk[i]) {
+            float d = dist3(p, g_wp[i]);
+            if (d < best) best = d;
+            if (d < dmax) r = 1;
+        }
+    if (dout) *dout = best;
+    return r;
+}
+typedef void (__fastcall *PFN_SLEEP)(BYTE *, void *, int);
+static PFN_SLEEP oSleep;
 static void __fastcall hkNpcUpd(BYTE *o, void *u)
 {
     InterlockedIncrement(&g_cNpcUpd);
+    if (g_wake && oSleep && is_coop_net()) {
+        BYTE *npc = o - 0x284;
+        if (!IsBadReadPtr(npc, 0x330) && *(DWORD *)npc == 0x714b98 && (*(DWORD *)(npc + 0xc) & 1)) {
+            float p[3], d;
+            refresh_players();
+            if (ent_pos(npc, p) && player_near(p, (float)g_wakeDist, &d)) {
+                oSleep(npc, 0, 0);
+                InterlockedIncrement(&g_cWoken);
+                if (g_log) logf_("despierto NPC guid %lu a %.0f m de un jugador", ent_guid(npc), d);
+            }
+        }
+    }
     ((void (__fastcall *)(BYTE *, void *))0x552950)(o, u);
 }
 static char __fastcall hk5519(BYTE *o, void *u)
@@ -326,8 +394,6 @@ static char __fastcall hkBrAct(BYTE *br, void *u)
 }
 /* ia5: metodo +0x8c del NPC (0x54eb70 -> 0x57bbc0): con 1 lo "duerme" (bit 0 de +0xc, que hace saltar
  * toda su actualizacion en 0x5529d5), con 0 lo despierta. Se anota quien lo llama. */
-typedef void (__fastcall *PFN_SLEEP)(BYTE *, void *, int);
-static PFN_SLEEP oSleep;
 static volatile LONG g_sleepLogs;
 static void __fastcall hkSleep(BYTE *o, void *u, int on)
 {
@@ -446,6 +512,8 @@ static void dump(void)
           g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes);
     g_cGate = g_cGateYes = g_cNpcUpd = g_cV68 = g_cV68Yes = g_c5519 = g_c5519Yes = g_c5517 = g_c5517Yes = 0;
     g_cV12c = g_cV12cYes = g_cV134 = g_cV134Yes = g_cBrAct = g_cBrActYes = 0;
+    logf_("arreglos: rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)", g_cRayRetry, g_cRayFixed, g_cWoken);
+    g_cRayRetry = g_cRayFixed = 0;
     g_cRay = g_cRayHit = g_cRayNone = 0;
     for (i = 0; i < 6; i++) g_rayHitIds[i] = g_rayHitN[i] = 0;
     g_cBrain = g_cBrainNoBody = g_cB24 = g_cB30 = g_cB4c = g_cSenses = g_cSensesNoVis = 0;
@@ -501,12 +569,18 @@ static void load_ini(void)
                   "; Plugin aparte del coop: con Activado=0 no hace nada.\n\n"
                   "[IA]\n"
                   "Activado=1   ; 1 = arreglos de la IA en el coop en red, 0 = IA como sin el plugin\n"
-                  "Log=1        ; 1 = diagnostico en SniperElite.CoopIA.log\n", f);
+                  "Log=1        ; 1 = diagnostico en SniperElite.CoopIA.log\n"
+                  "DespertarNPC=1          ; 1 = despierta a los NPC dormidos cuando un jugador se acerca\n"
+                  "DistanciaDespertar=50   ; metros\n"
+                  "VistaAlCuerpo=1         ; 1 = si la vista del NPC al jugador no toca nada, se repite al pecho\n", f);
             fclose(f);
         }
     }
     g_on = GetPrivateProfileIntA("IA", "Activado", 1, g_ini);
     g_log = GetPrivateProfileIntA("IA", "Log", 1, g_ini);
+    g_wake = GetPrivateProfileIntA("IA", "DespertarNPC", 1, g_ini);
+    g_wakeDist = GetPrivateProfileIntA("IA", "DistanciaDespertar", 50, g_ini);
+    g_rayFix = GetPrivateProfileIntA("IA", "VistaAlCuerpo", 1, g_ini);
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
@@ -523,7 +597,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         snprintf(g_logPath, sizeof g_logPath, "%sSniperElite.CoopIA.log", g_dir);
         load_ini();
         DeleteFileA(g_logPath);
-        logf_("SniperElite.CoopIA %s: %s, log %s", IA_VERSION, g_on ? "activado" : "DESACTIVADO", g_log ? "si" : "no");
+        logf_("SniperElite.CoopIA %s: %s, log %s | despertar %d (%d m) | vista al cuerpo %d", IA_VERSION, g_on ? "activado" : "DESACTIVADO", g_log ? "si" : "no", g_wake, g_wakeDist, g_rayFix);
         if (g_on) CloseHandle(CreateThread(NULL, 0, worker, NULL, 0, NULL));
     }
     return TRUE;
