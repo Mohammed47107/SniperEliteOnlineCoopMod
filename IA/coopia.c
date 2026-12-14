@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia11"
+#define IA_VERSION "ia12"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -481,6 +481,17 @@ static int __fastcall hkRagdoll(BYTE *h, void *u, void *a, int b, int c, int d)
               *(long *)0x7e33b0);
     return r;
 }
+/* ia12 (diagnostico): eleccion de la animacion de muerte del NPC en el servidor: 0x54df13 llama a
+ * 0x5e1a50(0xf, a, b, [npc+0x178], banderas de direccion del golpe 0x10/0x20/0x40/0x80 | 0x100000/0x400000)
+ * y guarda el resultado en npc+0x64. */
+static volatile LONG g_deathLogs;
+static int __cdecl hkDeathAnim(int k, int a, int b, int c, DWORD fl)
+{
+    int r = ((int (__cdecl *)(int, int, int, int, DWORD))0x5e1a50)(k, a, b, c, fl);
+    if (g_log && InterlockedIncrement(&g_deathLogs) <= 200)
+        logf_("muerte NPC: animacion elegida %d (tipo %d, args %d %d %d, banderas %08lx) | modo %ld", r, k, a, b, c, fl, *(long *)0x7e33b0);
+    return r;
+}
 static char __fastcall hk552350(BYTE *o, void *u) { char r = ((PFN_B0)0x552350)(o, u); TRK(o, r ? 0xc0 : 0x40); return r; }
 
 static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
@@ -677,6 +688,7 @@ static DWORD WINAPI worker(LPVOID unused)
              * reducido que no mira a los personajes. Va dentro de la actualizacion del NPC, asi que g_curNpc vale. */
             patch_call_to(0x5b5c0f, 0x412380, (void *)hkZoneVis);
             patch_call_to(0x55b1b6, 0x558fb0, (void *)hkAnimVis);
+            patch_call_to(0x54df13, 0x5e1a50, (void *)hkDeathAnim);
             {
                 static const DWORD rs[] = {0x534368, 0x5343b7, 0x534413, 0x534539, 0x535c0c};
                 int q;
