@@ -473,7 +473,7 @@ static void patch_call_to(DWORD at, DWORD expect, void *fn)
     VirtualProtect(p, 5, old, &old);
 }
 
-typedef struct { int cerca, total, alert, dorm; } NPCSTAT;
+typedef struct { int cerca, total, alert, dorm, nc; BYTE *o[12]; float d[12]; int bi[12]; } NPCSTAT;
 static void npc_cb(BYTE *o, DWORD key, void *ctx)
 {
     NPCSTAT *st = (NPCSTAT *)ctx;
@@ -491,7 +491,19 @@ static void npc_cb(BYTE *o, DWORD key, void *ctx)
     }
     if (bi < 0 || best > 80.f) return;
     st->cerca++;
-    if (st->cerca > 12) return;
+    /* se guardan los 12 mas cercanos y se imprimen ordenados despues */
+    {
+        int w = -1, k;
+        if (st->nc < 12) w = st->nc++;
+        else {
+            for (k = 0; k < 12; k++) if (w < 0 || st->d[k] > st->d[w]) w = k;
+            if (st->d[w] <= best) w = -1;
+        }
+        if (w >= 0) { st->o[w] = o; st->d[w] = best; st->bi[w] = bi; }
+    }
+}
+static void npc_print(BYTE *o, float best, int bi)
+{
     logf_("  NPC %p vt %08lx guid %lu a %.0f m de J%d | dormido %lu ruta %03lx | estado %ld/%ld actitud %ld vista %ld | vision 1000 %.2f 1001 %.2f | visto hace 1000 %.1f s 1001 %.1f s | sigue a %ld",
           o, *(DWORD *)o, ent_guid(o), best, bi, *(DWORD *)(o + 0xc) & 1, trk_get(o), *(long *)(o + 0x2f8), *(long *)(o + 0x2fc), *(long *)(o + 0xec),
           *(long *)(o + 0xdc), *(float *)(o + 0x44), *(float *)(o + 0x48),
@@ -514,7 +526,7 @@ static int g_dumps;
 static void dump(void)
 {
     static const DWORD lists[] = {0x75a340, 0x75a378, 0x75a390, 0x75a35c, 0x75a354};
-    NPCSTAT st = {0, 0, 0, 0};
+    NPCSTAT st;
     int i, k;
     snap_players();
     logf_("--- mision %ld, reloj %.1f, %d jugadores", *(long *)0x757530, *(float *)0x76833c, g_npl);
@@ -578,7 +590,19 @@ static void dump(void)
     g_cVision = g_cHostile = g_cHostileYes = g_cHostileT1 = g_cHostileT1Yes = g_cFlag = g_cFlagYes = g_cGuid = g_cGuid1000 = 0;
     for (i = 0; i < 8; i++) g_guidSeen[i] = 0;
     if (++g_dumps % 5) return;
+    memset(&st, 0, sizeof st);
     list_each(0x75a35c, npc_cb, &st);
+    {
+        int a, b;
+        for (a = 0; a < st.nc; a++)
+            for (b = a + 1; b < st.nc; b++)
+                if (st.d[b] < st.d[a]) {
+                    BYTE *to = st.o[a]; float td = st.d[a]; int tb = st.bi[a];
+                    st.o[a] = st.o[b]; st.d[a] = st.d[b]; st.bi[a] = st.bi[b];
+                    st.o[b] = to; st.d[b] = td; st.bi[b] = tb;
+                }
+        for (a = 0; a < st.nc; a++) npc_print(st.o[a], st.d[a], st.bi[a]);
+    }
     logf_("NPC con IA: %d (%d en alerta, %d dormidos, %d cerca de un jugador)", st.total, st.alert, st.dorm, st.cerca);
 }
 
