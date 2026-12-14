@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia10"
+#define IA_VERSION "ia11"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -448,6 +448,18 @@ static char __cdecl hkZoneVis(void *a)
     }
     return r;
 }
+/* ia11: la animacion del NPC (0x55b1b6 -> 0x558fb0: zona vista o +0x189 a 0) tambien depende de la camara;
+ * si falla no actualiza la pose de apuntado y el arma queda mirando al cielo. Aqui ecx es el NPC. */
+static volatile LONG g_cAnimForced;
+static char __fastcall hkAnimVis(BYTE *npc, void *u)
+{
+    char r = ((PFN_B0)0x558fb0)(npc, u);
+    if (!r && g_think && is_coop_net()) {
+        float p[3];
+        if (ent_pos(npc, p) && player_near(p, (float)g_thinkDist, NULL)) { InterlockedIncrement(&g_cAnimForced); r = 1; }
+    }
+    return r;
+}
 static char __fastcall hk552350(BYTE *o, void *u) { char r = ((PFN_B0)0x552350)(o, u); TRK(o, r ? 0xc0 : 0x40); return r; }
 
 static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
@@ -580,9 +592,9 @@ static void dump(void)
           g_cV12c, g_cV12cYes, g_cV134, g_cV134Yes, g_cBrAct, g_cBrActYes);
     g_cGate = g_cGateYes = g_cNpcUpd = g_cV68 = g_cV68Yes = g_c5519 = g_c5519Yes = g_c5517 = g_c5517Yes = 0;
     g_cV12c = g_cV12cYes = g_cV134 = g_cV134Yes = g_cBrAct = g_cBrActYes = 0;
-    logf_("arreglos: zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
-          g_cZone, g_cZoneForced, g_cRayRetry, g_cRayFixed, g_cWoken);
-    g_cZone = g_cZoneForced = 0;
+    logf_("arreglos: animacion forzada %ld | zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
+          g_cAnimForced, g_cZone, g_cZoneForced, g_cRayRetry, g_cRayFixed, g_cWoken);
+    g_cZone = g_cZoneForced = g_cAnimForced = 0;
     g_cRayRetry = g_cRayFixed = 0;
     g_cRay = g_cRayHit = g_cRayNone = 0;
     for (i = 0; i < 6; i++) g_rayHitIds[i] = g_rayHitN[i] = 0;
@@ -642,6 +654,8 @@ static DWORD WINAPI worker(LPVOID unused)
             /* ia10: la vision (0x5b5bd0) repite la misma comprobacion de zona en 0x5b5c0f; si falla usa un modo
              * reducido que no mira a los personajes. Va dentro de la actualizacion del NPC, asi que g_curNpc vale. */
             patch_call_to(0x5b5c0f, 0x412380, (void *)hkZoneVis);
+            patch_call_to(0x55b1b6, 0x558fb0, (void *)hkAnimVis);
+            patch_call_to(0x5d496a, 0x412380, (void *)hkZoneVis); /* cerebro: mirar a los personajes de 354 */
             {
                 PFN_B0 dummy;
                 if (*(DWORD *)0x72104c == 0x5aa5d0) patch_vslot(0x72104c, &dummy, (void *)hkBrAct);
