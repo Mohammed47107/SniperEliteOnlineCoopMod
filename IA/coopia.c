@@ -467,6 +467,20 @@ static char __fastcall hkAnimVis(BYTE *npc, void *u)
     }
     return r;
 }
+/* ia11 (diagnostico de muertes): 0x533db0 convierte a un humano del cliente en ragdoll (+0x2fb = 1). Se
+ * llama desde la muerte 0x5342ab: rama de red (0x534368/0x5343b7/0x534413, segun las reglas del servidor),
+ * rama de campana (0x534539, solo si el golpe tiene la marca 0x4, p. ej. explosion) y 0x535c0c. */
+static volatile LONG g_ragLogs;
+static int __fastcall hkRagdoll(BYTE *h, void *u, void *a, int b, int c, int d)
+{
+    DWORD ra = (DWORD)__builtin_return_address(0) - 5;
+    int r = ((int (__fastcall *)(BYTE *, void *, void *, int, int, int))0x533db0)(h, u, a, b, c, d);
+    if (g_log && InterlockedIncrement(&g_ragLogs) <= 200)
+        logf_("ragdoll: humano guid %lu desde %08lx (%s) | ahora ragdoll %d | modo %ld", ent_guid(h), ra,
+              ra == 0x534539 ? "rama campana" : ra == 0x535c0c ? "otra" : "rama RED", h && !IsBadReadPtr(h + 0x2fb, 1) ? h[0x2fb] : -1,
+              *(long *)0x7e33b0);
+    return r;
+}
 static char __fastcall hk552350(BYTE *o, void *u) { char r = ((PFN_B0)0x552350)(o, u); TRK(o, r ? 0xc0 : 0x40); return r; }
 
 static void patch_vslot(DWORD at, PFN_B0 *orig, void *fn)
@@ -663,6 +677,11 @@ static DWORD WINAPI worker(LPVOID unused)
              * reducido que no mira a los personajes. Va dentro de la actualizacion del NPC, asi que g_curNpc vale. */
             patch_call_to(0x5b5c0f, 0x412380, (void *)hkZoneVis);
             patch_call_to(0x55b1b6, 0x558fb0, (void *)hkAnimVis);
+            {
+                static const DWORD rs[] = {0x534368, 0x5343b7, 0x534413, 0x534539, 0x535c0c};
+                int q;
+                for (q = 0; q < 5; q++) patch_call_to(rs[q], 0x533db0, (void *)hkRagdoll);
+            }
             patch_call_to(0x5d496a, 0x412380, (void *)hkZoneVis); /* cerebro: mirar a los personajes de 354 */
             {
                 PFN_B0 dummy;
