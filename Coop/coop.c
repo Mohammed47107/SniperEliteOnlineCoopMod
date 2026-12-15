@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp168"
+#define COOP_VERSION "1.3-exp169"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2526,12 +2526,19 @@ static void wp_set(int on)
             if (IsBadReadPtr(a + 4 + *(int *)(vb + 8) + 0xc, 4)) continue;
             node = *(BYTE **)(a + 4 + *(int *)(vb + 8) + 0xc);
             if (!node || IsBadReadPtr(node + 8, 12)) continue;
-            addr = (DWORD)(node + 0x10);
-            if (n == 0) c.Dr0 = addr; else if (n == 1) c.Dr1 = addr; else if (n == 2) c.Dr2 = addr; else c.Dr3 = addr;
-            c.Dr7 |= (1u << (n * 2)) | (1u << (16 + n * 4)) | (3u << (18 + n * 4));   /* local, escritura, 4 bytes */
-            logf_("F8: vigilando la Z del jugador %p (%08lx, ahora %.1f)", a, addr, *(float *)addr);
-            g_wpName[n] = "Z de jugador";
-            n++;
+            {   /* exp169: del primer jugador se vigilan X (+8), Z (+0x10) y la velocidad X (+0x58) y Z (+0x60)
+                 * de su nodo, para ver que lo frena contra un limite del nivel */
+                static const int offs[4] = {8, 0x10, 0x58, 0x60};
+                static const char *nm[4] = {"X de jugador (+8)", "Z de jugador (+10)", "vel X de jugador (+58)", "vel Z de jugador (+60)"};
+                for (n = 0; n < 4; n++) {
+                    addr = (DWORD)(node + offs[n]);
+                    if (n == 0) c.Dr0 = addr; else if (n == 1) c.Dr1 = addr; else if (n == 2) c.Dr2 = addr; else c.Dr3 = addr;
+                    c.Dr7 |= (1u << (n * 2)) | (1u << (16 + n * 4)) | (3u << (18 + n * 4));   /* local, escritura, 4 bytes */
+                    g_wpName[n] = nm[n];
+                    logf_("F8: vigilando %s del jugador %p (%08lx, ahora %.2f)", nm[n], a, addr, *(float *)addr);
+                }
+            }
+            break;
         }
     }
     SetThreadContext(th, &c);
