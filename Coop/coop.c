@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp162"
+#define COOP_VERSION "1.3-exp163"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1047,10 +1047,34 @@ static char __cdecl hkDropSpace1(float *p, void *shape, DWORD ign)
     }
     return r;
 }
+/* exp163: id del objeto de colision del cuerpo que lleva el portador de las acciones (para ignorarlo) */
+static DWORD carried_col_id(void)
+{
+    BYTE *b, *vb, *col;
+    DWORD guid;
+    if (!g_actCh || IsBadReadPtr(g_actCh + 0x184, 4)) return 0;
+    guid = *(DWORD *)(g_actCh + 0x184);
+    if (guid == 0x3e7) return 0;
+    b = ((BYTE *(__cdecl *)(DWORD))0x513f40)(guid);
+    if (!b || IsBadReadPtr(b, 8) || IsBadReadPtr(*(BYTE **)(b + 4), 0xc)) return 0;
+    vb = *(BYTE **)(b + 4);
+    if (IsBadReadPtr(b + *(int *)(vb + 8) + 0x10, 4)) return 0;
+    col = *(BYTE **)(b + *(int *)(vb + 8) + 0x10);
+    return (col && !IsBadReadPtr(col + 4, 4)) ? *(DWORD *)(col + 4) : 0;
+}
 static char __cdecl hkDropSpace2(float *p, void *shape, DWORD ign)
 {
-    static int last = -1, n;
+    static int last = -1, n, nfix;
     char r = ((PFN_SPACEQ)0x632420)(p, shape, ign);
+    if (!r) {
+        /* exp163: en red el cuerpo cargado queda en la posicion del portador y esta consulta choca con el;
+         * se repite ignorando el cuerpo: si asi hay sitio, lo unico que estorbaba era el propio cuerpo */
+        DWORD bid = carried_col_id();
+        if (bid && bid != ign && ((PFN_SPACEQ)0x632420)(p, shape, bid)) {
+            r = 1;
+            if (g_log && nfix++ < 5) logf_("soltar: sitio 2 ocupado solo por el cuerpo cargado (col %08lx) -> se da por libre", bid);
+        }
+    }
     if (g_log && (r != last || ++n % 400 == 0) && p && !IsBadReadPtr(p, 12)) {
         last = r;
         logf_("soltar: sitio 2 (forma %p, ignora %08lx) en (%.2f, %.2f, %.2f) -> %d", shape, ign, p[0], p[1], p[2], r);
