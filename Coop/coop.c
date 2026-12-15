@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp158"
+#define COOP_VERSION "1.3-exp159"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -998,6 +998,38 @@ static void patch_call_to(DWORD at, DWORD expect, void *fn)
     VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &old);
     *(DWORD *)(p + 1) = (DWORD)fn - (DWORD)(p + 5);
     VirtualProtect(p, 5, old, &old);
+}
+
+/* exp159 (diagnostico, Log=1): acciones del jugador (0x5e8972 -> 0x5e8130). Si lleva a alguien (+0x184 del
+ * personaje = GUID del cuerpo), la accion de soltar sale de preguntar al cuerpo: objeto 0x513f40(guid),
+ * su metodo +0x9c (proveedor) y el +0x48(0) del proveedor (1 = se puede); luego el estado del portador
+ * (0x513f90(personaje->d0 + 0x5c, 2): 9/0xa/0xf/0x1c lo impiden) y +0x18e. Se anota cuando cambia. */
+static void __fastcall hkActions(BYTE *act, void *u)
+{
+    static DWORD last[6];
+    ((void (__fastcall *)(BYTE *, void *))0x5e8130)(act, u);
+    if (g_log && act && !IsBadReadPtr(act + 0x144, 4)) {
+        BYTE *ch = *(BYTE **)(act + 0x144), *obj = NULL, *prov = NULL, *d0;
+        DWORD guid, r48 = 0xffff, st = 0xffff, b18e = 0xff;
+        if (!ch || IsBadReadPtr(ch, 0x300)) return;
+        guid = *(DWORD *)(ch + 0x184);
+        if (guid == 0x3e7) { last[0] = 0; return; }
+        obj = ((BYTE *(__cdecl *)(DWORD))0x513f40)(guid);
+        if (obj && !IsBadReadPtr(obj, 4) && !IsBadReadPtr(*(void **)obj, 0xa0)) {
+            prov = ((BYTE *(__fastcall *)(BYTE *, void *))(*(DWORD **)obj)[0x9c / 4])(obj, 0);
+            if (prov && !IsBadReadPtr(prov, 4) && !IsBadReadPtr(*(void **)prov, 0x4c))
+                r48 = ((DWORD (__fastcall *)(BYTE *, void *, int))(*(DWORD **)prov)[0x48 / 4])(prov, 0, 0);
+        }
+        d0 = ((BYTE *(__fastcall *)(BYTE *, void *))(*(DWORD **)ch)[0xd0 / 4])(ch, 0);
+        if (d0 && !IsBadReadPtr(d0 + 0x5c, 4)) st = ((DWORD (__fastcall *)(BYTE *, void *, int))0x513f90)(d0 + 0x5c, 0, 2);
+        b18e = ch[0x18e];
+        if (last[0] != guid || last[1] != (DWORD)obj || last[2] != (DWORD)prov || last[3] != r48 || last[4] != st || last[5] != b18e) {
+            last[0] = guid; last[1] = (DWORD)obj; last[2] = (DWORD)prov; last[3] = r48; last[4] = st; last[5] = b18e;
+            logf_("soltar: lleva guid %lu | cuerpo %p proveedor %p +48 -> %ld (1 = se puede) | estado portador %ld | +18e %u | %s",
+                  guid, obj, prov, (long)r48, (long)st, b18e,
+                  (r48 == 1 && st != 9 && st != 0xa && st != 0xf && st != 0x1c && !b18e) ? "deberia salir SOLTAR" : "NO sale soltar");
+        }
+    }
 }
 
 /* 0x617ad0 = "fin de la ronda?" del servidor (limites de tiempo y puntos del multijugador).
@@ -3542,6 +3574,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     if (g_log) oPhInt = (PFN_PHINT)detour(0x634660, (void *)hkPhInt, 5, eIn);
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
+                patch_call_to(0x5e8972, 0x5e8130, (void *)hkActions); /* exp159 */
                 {   /* exp124: antes solo se instalaba con Log=1 */
                     static const BYTE eC[] = {0x64, 0xa1, 0x00, 0x00, 0x00, 0x00};
                     oCanSpawn = (PFN_CANSPAWN)detour(0x591700, (void *)hkCanSpawn, 6, eC);
