@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp156"
+#define COOP_VERSION "1.3-exp157"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2099,15 +2099,18 @@ static struct hostent *WINAPI hkGetHostByName(const char *name)
     static struct hostent he;
     static struct in_addr addr;
     static char *list[2];
-    struct hostent *r = oGetHostByName(name);
+    struct hostent *r;
     if (name && strstr(name, "gamespy")) {
-        logf_("red: resolver %s -> %s (sustituido por 192.0.2.1)", name, r ? "ok" : "FALLA");
+        /* exp157: sin consultar el DNS: GameSpy ya no existe y, si el router no contesta "no existe",
+         * la consulta tarda ~15 s en fallar (al arrancar y al crear partida). */
+        logf_("red: resolver %s -> sustituido por 192.0.2.1 (sin consultar el DNS)", name);
         addr.s_addr = inet_addr("192.0.2.1");
         list[0] = (char *)&addr; list[1] = NULL;
         he.h_name = (char *)name; he.h_aliases = NULL; he.h_addrtype = AF_INET; he.h_length = 4;
         he.h_addr_list = list;
         return &he;
     }
+    r = oGetHostByName(name);
     logf_("red: resolver %s -> %s", name ? name : "?", r ? "ok" : "falla");
     return r;
 }
