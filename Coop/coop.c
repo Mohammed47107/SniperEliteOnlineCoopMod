@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp164"
+#define COOP_VERSION "1.3-exp165"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -3585,6 +3585,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         /* 0x5175e0 (valor por tipo: 10 en red, 14,14 en campana) se deja como en red: con 14,14
                          * la TNT lanzada sangraba y aguantaba 2 disparos (exp85) */
                         0x503516,                       /* icono de la TNT en el HUD */
+                        /* exp165: "puede plantar el objeto que lleva en la mano" (0x562810, desde 0x566bfd,
+                         * 0x56a606 y 0x59d909): en red responde "no" de entrada; en campana mira que el objeto
+                         * sea de uso "plantar" (0x511240 == 1). TNT, bombas de tiempo y trampas de cable. */
+                        0x56281e,
                         /* exp97: brujula del HUD (0x50e1a0): en red apunta como en el multijugador (0x504a40);
                          * en campana, al objetivo activo mas cercano (0x509a90, marcadores de 0x7ae238) */
                         0x50e1a3,
