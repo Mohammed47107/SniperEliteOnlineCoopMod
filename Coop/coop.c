@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp157"
+#define COOP_VERSION "1.3-exp158"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2091,7 +2091,8 @@ static int WINAPI hkRecvFrom(SOCKET sk, char *b, int n, int fl, struct sockaddr 
 
 /* GameSpy cerro en 2014: sus servidores ya no existen. Si el nombre no se resuelve, el juego no
  * arranca el anunciador de partidas (QR2) y la partida no aparece ni en LAN. Los nombres
- * *.gamespy.com se resuelven a 192.0.2.1 (direccion de documentacion, no responde nunca). */
+ * *.gamespy.com se resuelven a 127.0.0.1 (exp158; antes 192.0.2.1, que no responde: si el router tampoco avisa,
+ * la comprobacion de disponibilidad espera ~15 s al arrancar; en 127.0.0.1 Windows rechaza al instante). */
 typedef struct hostent *(WINAPI *PFN_GHBN)(const char *);
 static PFN_GHBN oGetHostByName;
 static struct hostent *WINAPI hkGetHostByName(const char *name)
@@ -2103,8 +2104,8 @@ static struct hostent *WINAPI hkGetHostByName(const char *name)
     if (name && strstr(name, "gamespy")) {
         /* exp157: sin consultar el DNS: GameSpy ya no existe y, si el router no contesta "no existe",
          * la consulta tarda ~15 s en fallar (al arrancar y al crear partida). */
-        logf_("red: resolver %s -> sustituido por 192.0.2.1 (sin consultar el DNS)", name);
-        addr.s_addr = inet_addr("192.0.2.1");
+        logf_("red: resolver %s -> sustituido por 127.0.0.1 (sin consultar el DNS)", name);
+        addr.s_addr = inet_addr("127.0.0.1");
         list[0] = (char *)&addr; list[1] = NULL;
         he.h_name = (char *)name; he.h_aliases = NULL; he.h_addrtype = AF_INET; he.h_length = 4;
         he.h_addr_list = list;
