@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia12"
+#define IA_VERSION "ia13"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -734,6 +734,63 @@ static DWORD WINAPI worker(LPVOID unused)
     return 0;
 }
 
+/* ia13 (diagnostico de arranque, Log=1 y [IA] MuestrearArranque=1): durante los primeros 120 s se
+ * detiene el hilo principal cada 0,5 s y se anota en que direccion esta (EIP) y las primeras direcciones
+ * de retorno de su pila, con el modulo al que pertenecen. Sirve para ver en que espera el juego al abrir. */
+static DWORD g_mainTid;
+static int g_sampleBoot = 1;
+static HMODULE mod_base(DWORD a)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    char path[8];
+    if (!VirtualQuery((void *)a, &mi, sizeof mi) || mi.State != MEM_COMMIT || mi.Type != MEM_IMAGE) return NULL;
+    return GetModuleFileNameA((HMODULE)mi.AllocationBase, path, sizeof path) ? (HMODULE)mi.AllocationBase : NULL;
+}
+static const char *mod_of(DWORD a, char *buf, int n)
+{
+    HMODULE m = mod_base(a);
+    if (m) {
+        char path[MAX_PATH], *q;
+        GetModuleFileNameA(m, path, MAX_PATH);
+        q = strrchr(path, '\\');
+        snprintf(buf, n, "%s+%lx", q ? q + 1 : path, a - (DWORD)m);
+    } else snprintf(buf, n, "?%08lx", a);
+    return buf;
+}
+static DWORD WINAPI sampler(LPVOID unused)
+{
+    HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, g_mainTid);
+    DWORD t0 = GetTickCount();
+    (void)unused;
+    if (!th) { logf_("arranque: no se pudo abrir el hilo principal"); return 0; }
+    while (GetTickCount() - t0 < 120000) {
+        CONTEXT c;
+        DWORD stk[64], ra[4], k = 0, i;
+        char b0[96], b1[96], b2[96], b3[96], b4[96];
+        Sleep(500);
+        memset(&c, 0, sizeof c);
+        c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        if (SuspendThread(th) == (DWORD)-1) break;
+        if (GetThreadContext(th, &c)) {
+            SIZE_T got = 0;
+            memset(stk, 0, sizeof stk);
+            ReadProcessMemory(GetCurrentProcess(), (void *)c.Esp, stk, sizeof stk, &got);
+            ResumeThread(th);
+            /* direcciones de retorno plausibles: apuntan a codigo de algun modulo */
+            for (i = 0; i < 64 && k < 4; i++) {
+                if (stk[i] > 0x10000 && mod_base(stk[i])) ra[k++] = stk[i];
+            }
+            while (k < 4) ra[k++] = 0;
+            logf_("arranque t=%5.1f s | eip %s | pila %s %s %s %s", (GetTickCount() - t0) / 1000.f,
+                  mod_of(c.Eip, b0, 96), ra[0] ? mod_of(ra[0], b1, 96) : "-", ra[1] ? mod_of(ra[1], b2, 96) : "-",
+                  ra[2] ? mod_of(ra[2], b3, 96) : "-", ra[3] ? mod_of(ra[3], b4, 96) : "-");
+        } else ResumeThread(th);
+    }
+    CloseHandle(th);
+    logf_("arranque: fin del muestreo");
+    return 0;
+}
+
 static void load_ini(void)
 {
     if (GetFileAttributesA(g_ini) == INVALID_FILE_ATTRIBUTES) {
@@ -760,6 +817,7 @@ static void load_ini(void)
     g_rayFix = GetPrivateProfileIntA("IA", "VistaAlCuerpo", 1, g_ini);
     g_think = GetPrivateProfileIntA("IA", "PensarSiempre", 1, g_ini);
     g_deathCamp = GetPrivateProfileIntA("IA", "MuertesCampana", 1, g_ini);
+    g_sampleBoot = GetPrivateProfileIntA("IA", "MuestrearArranque", 1, g_ini);
     g_thinkDist = GetPrivateProfileIntA("IA", "DistanciaPensar", 150, g_ini);
 }
 
@@ -779,6 +837,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         DeleteFileA(g_logPath);
         logf_("SniperElite.CoopIA %s: %s, log %s | pensar siempre %d (%d m) | vista al cuerpo %d | despertar %d", IA_VERSION, g_on ? "activado" : "DESACTIVADO", g_log ? "si" : "no", g_think, g_thinkDist, g_rayFix, g_wake);
         if (g_on) CloseHandle(CreateThread(NULL, 0, worker, NULL, 0, NULL));
+        g_mainTid = GetCurrentThreadId();
+        if (g_log && g_sampleBoot) CloseHandle(CreateThread(NULL, 0, sampler, NULL, 0, NULL));
     }
     return TRUE;
 }
