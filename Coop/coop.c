@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp163"
+#define COOP_VERSION "1.3-exp164"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1048,32 +1048,41 @@ static char __cdecl hkDropSpace1(float *p, void *shape, DWORD ign)
     return r;
 }
 /* exp163: id del objeto de colision del cuerpo que lleva el portador de las acciones (para ignorarlo) */
-static DWORD carried_col_id(void)
+/* exp164: objeto de colision del cuerpo que lleva el portador de las acciones */
+static BYTE *carried_col(void)
 {
     BYTE *b, *vb, *col;
     DWORD guid;
-    if (!g_actCh || IsBadReadPtr(g_actCh + 0x184, 4)) return 0;
+    if (!g_actCh || IsBadReadPtr(g_actCh + 0x184, 4)) return NULL;
     guid = *(DWORD *)(g_actCh + 0x184);
-    if (guid == 0x3e7) return 0;
+    if (guid == 0x3e7) return NULL;
     b = ((BYTE *(__cdecl *)(DWORD))0x513f40)(guid);
-    if (!b || IsBadReadPtr(b, 8) || IsBadReadPtr(*(BYTE **)(b + 4), 0xc)) return 0;
+    if (!b || IsBadReadPtr(b, 8) || IsBadReadPtr(*(BYTE **)(b + 4), 0xc)) return NULL;
     vb = *(BYTE **)(b + 4);
-    if (IsBadReadPtr(b + *(int *)(vb + 8) + 0x10, 4)) return 0;
+    if (IsBadReadPtr(b + *(int *)(vb + 8) + 0x10, 4)) return NULL;
     col = *(BYTE **)(b + *(int *)(vb + 8) + 0x10);
-    return (col && !IsBadReadPtr(col + 4, 4)) ? *(DWORD *)(col + 4) : 0;
+    return (col && !IsBadReadPtr(col, 0x58)) ? col : NULL;
 }
 static char __cdecl hkDropSpace2(float *p, void *shape, DWORD ign)
 {
-    static int last = -1, n, nfix;
+    static int last = -1, n, nfix, ndiag;
     char r = ((PFN_SPACEQ)0x632420)(p, shape, ign);
     if (!r) {
-        /* exp163: en red el cuerpo cargado queda en la posicion del portador y esta consulta choca con el;
-         * se repite ignorando el cuerpo: si asi hay sitio, lo unico que estorbaba era el propio cuerpo */
-        DWORD bid = carried_col_id();
-        if (bid && bid != ign && ((PFN_SPACEQ)0x632420)(p, shape, bid)) {
-            r = 1;
-            if (g_log && nfix++ < 5) logf_("soltar: sitio 2 ocupado solo por el cuerpo cargado (col %08lx) -> se da por libre", bid);
-        }
+        /* exp163/164: en red el cuerpo cargado queda en la posicion del portador y la consulta choca con el.
+         * La consulta solo ignora un id, asi que durante la repeticion el cuerpo usa el id del portador
+         * (se ignoran los dos) y luego se restaura. */
+        BYTE *col = carried_col();
+        char rb = 0, r2 = 0;
+        if (col) {
+            DWORD bid = *(DWORD *)(col + 4);
+            rb = ((PFN_SPACEQ)0x632420)(p, shape, bid);
+            *(DWORD *)(col + 4) = ign;
+            r2 = ((PFN_SPACEQ)0x632420)(p, shape, ign);
+            *(DWORD *)(col + 4) = bid;
+            if (g_log && ndiag++ < 8)
+                logf_("soltar: sitio 2 ocupado | cuerpo col %p id %08lx banderas %08lx | ignorando el cuerpo -> %d | ignorando cuerpo y portador -> %d", col, bid, *(DWORD *)(col + 0x54), rb, r2);
+            if (r2) { r = 1; if (g_log && nfix++ < 3) logf_("soltar: lo unico que estorbaba eran portador y cuerpo -> se da por libre"); }
+        } else if (g_log && ndiag++ < 8) logf_("soltar: sitio 2 ocupado y no se encontro el cuerpo cargado (portador %p)", g_actCh);
     }
     if (g_log && (r != last || ++n % 400 == 0) && p && !IsBadReadPtr(p, 12)) {
         last = r;
