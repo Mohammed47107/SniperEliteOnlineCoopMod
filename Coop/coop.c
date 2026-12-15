@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp167"
+#define COOP_VERSION "1.3-exp168"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1024,6 +1024,19 @@ static int __cdecl explo_log(DWORD site, void *a, DWORD b, DWORD c)
               ra[0], ra[1], ra[2], ra[3], ra[4], ra[5], ra[6], ra[7]);
     }
     return r;
+}
+/* exp168: la TNT lanzada en red es la mina del multijugador. Su actualizacion (0x555680, estado +0x50)
+ * en el estado 2 busca jugadores cerca (0x5543a0, llamada en 0x5556bd); si hay alguno pita (0x553d10) y
+ * estalla 1-2 s despues. En la campana no existen minas de proximidad: en coop en red nunca detecta a
+ * nadie. Sigue estallando por dano (disparo o explosion), que va por 0x553dc4 sin pasar por aqui. */
+static char __fastcall hkMineProx(BYTE *mine, void *u)
+{
+    static int n;
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) {
+        if (g_log && n++ < 3) logf_("mina: deteccion de proximidad desactivada (coop en red)");
+        return 0;
+    }
+    return ((char (__fastcall *)(BYTE *, void *))0x5543a0)(mine, u);
 }
 static int __cdecl hkExplo1(void *a, DWORD b, DWORD c) { return explo_log(0x526382, a, b, c); }
 static int __cdecl hkExplo2(void *a, DWORD b, DWORD c) { return explo_log(0x57b8b1, a, b, c); }
@@ -3702,6 +3715,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 patch_call_to(0x5e8972, 0x5e8130, (void *)hkActions); /* exp159 */
                 patch_call_to(0x5f9f95, 0x632420, (void *)hkDropSpace1); /* exp162 */
+                patch_call_to(0x5556bd, 0x5543a0, (void *)hkMineProx); /* exp168 */
                 if (g_log) { patch_call_to(0x526382, 0x523970, (void *)hkExplo1); patch_call_to(0x57b8b1, 0x523970, (void *)hkExplo2); } /* exp166 */
                 patch_call_to(0x5f9fef, 0x632420, (void *)hkDropSpace2);
                 {   /* exp160: soltar al herido aliado (director de herido del coop) */
