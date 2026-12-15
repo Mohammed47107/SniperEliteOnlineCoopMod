@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp161"
+#define COOP_VERSION "1.3-exp162"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1030,6 +1030,30 @@ static DWORD __fastcall hkCoopCasualty48(BYTE *dir, void *u, int searching)
                 if (InterlockedIncrement(&g_dropFixed) <= 3) logf_("soltar: herido guid %lu (salud %.2f) con director del coop -> se ofrece soltar (%lu)", guid, hp, r);
             }
         }
+    }
+    return r;
+}
+/* exp162 (diagnostico): "hay sitio para soltar" del director de cuerpos (metodo +0x54 = 0x5f9e90) hace dos
+ * consultas de espacio 0x632420(punto, forma 0x7e2698 / 0x7e2674, objeto a ignorar = el del portador) en
+ * 0x5f9f95 y 0x5f9fef; las dos deben dar distinto de 0. Se anota el resultado cuando cambia. */
+typedef char (__cdecl *PFN_SPACEQ)(float *, void *, DWORD);
+static char __cdecl hkDropSpace1(float *p, void *shape, DWORD ign)
+{
+    static int last = -1, n;
+    char r = ((PFN_SPACEQ)0x632420)(p, shape, ign);
+    if (g_log && (r != last || ++n % 400 == 0) && p && !IsBadReadPtr(p, 12)) {
+        last = r;
+        logf_("soltar: sitio 1 (forma %p, ignora %08lx) en (%.2f, %.2f, %.2f) -> %d", shape, ign, p[0], p[1], p[2], r);
+    }
+    return r;
+}
+static char __cdecl hkDropSpace2(float *p, void *shape, DWORD ign)
+{
+    static int last = -1, n;
+    char r = ((PFN_SPACEQ)0x632420)(p, shape, ign);
+    if (g_log && (r != last || ++n % 400 == 0) && p && !IsBadReadPtr(p, 12)) {
+        last = r;
+        logf_("soltar: sitio 2 (forma %p, ignora %08lx) en (%.2f, %.2f, %.2f) -> %d", shape, ign, p[0], p[1], p[2], r);
     }
     return r;
 }
@@ -3609,6 +3633,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 patch_call_to(0x5e8972, 0x5e8130, (void *)hkActions); /* exp159 */
+                patch_call_to(0x5f9f95, 0x632420, (void *)hkDropSpace1); /* exp162 */
+                patch_call_to(0x5f9fef, 0x632420, (void *)hkDropSpace2);
                 {   /* exp160: soltar al herido aliado (director de herido del coop) */
                     DWORD *slot = (DWORD *)(0x730520 + 0x48), oldp;
                     if (*slot == 0x5faff0) {
