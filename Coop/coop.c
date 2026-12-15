@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp160"
+#define COOP_VERSION "1.3-exp161"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1015,15 +1015,19 @@ typedef DWORD (__fastcall *PFN_PROV48)(BYTE *, void *, int);
 static DWORD __fastcall hkCoopCasualty48(BYTE *dir, void *u, int searching)
 {
     DWORD r = ((PFN_PROV48)0x5faff0)(dir, u, searching);
+    static volatile LONG calls;
+    if (g_log && InterlockedIncrement(&calls) <= 5) logf_("soltar: director del coop +48(%d) -> %lu (en acciones %d)", searching, r, g_actCh != NULL);
     if (!r && !searching && g_actCh && dir && !IsBadReadPtr(dir + 8, 4)) {
         BYTE *b = *(BYTE **)(dir + 8);
         if (b && !IsBadReadPtr(b, 0x300) && !IsBadReadPtr(*(BYTE **)(b + 4), 0xc)) {
             BYTE *vb = *(BYTE **)(b + 4);
             DWORD guid = *(DWORD *)(b + *(int *)(vb + 4) + 8);
             float hp = *(float *)(b + *(int *)(vb + 8) + 0x30);
-            if (guid != 1000 && guid != 1001 && hp > 0.f && *(DWORD *)(g_actCh + 0x184) == guid) {
-                if (InterlockedIncrement(&g_dropFixed) == 1) logf_("soltar: herido guid %lu con director del coop -> se ofrece soltar (4)", guid);
-                r = 4;
+            /* exp161: sin exigir salud > 0 (el herido del coop puede estar a 0); como el director de cuerpos:
+             * vivo -> 4 (soltar herido), a 0 -> 2 (soltar cuerpo) */
+            if (guid != 1000 && guid != 1001 && *(DWORD *)(g_actCh + 0x184) == guid) {
+                r = hp > 0.f ? 4 : 2;
+                if (InterlockedIncrement(&g_dropFixed) <= 3) logf_("soltar: herido guid %lu (salud %.2f) con director del coop -> se ofrece soltar (%lu)", guid, hp, r);
             }
         }
     }
@@ -1053,8 +1057,10 @@ static void __fastcall hkActions(BYTE *act, void *u)
         b18e = ch[0x18e];
         if (last[0] != guid || last[1] != (DWORD)obj || last[2] != (DWORD)prov || last[3] != r48 || last[4] != st || last[5] != b18e) {
             last[0] = guid; last[1] = (DWORD)obj; last[2] = (DWORD)prov; last[3] = r48; last[4] = st; last[5] = b18e;
-            logf_("soltar: lleva guid %lu | cuerpo %p proveedor %p +48 -> %ld (1 = se puede) | estado portador %ld | +18e %u | %s",
-                  guid, obj, prov, (long)r48, (long)st, b18e,
+            logf_("soltar: lleva guid %lu | cuerpo %p (vt %08lx) proveedor %p (vt %08lx, +48 = %08lx) -> %ld | +26c %08lx +270 %08lx +274 %08lx | estado portador %ld | +18e %u | parche 730520+48 = %08lx | %s",
+                  guid, obj, obj ? *(DWORD *)obj : 0, prov, prov ? *(DWORD *)prov : 0, prov ? (*(DWORD **)prov)[0x48 / 4] : 0, (long)r48,
+                  obj && !IsBadReadPtr(obj + 0x274, 4) ? *(DWORD *)(obj + 0x26c) : 0, obj && !IsBadReadPtr(obj + 0x274, 4) ? *(DWORD *)(obj + 0x270) : 0,
+                  obj && !IsBadReadPtr(obj + 0x274, 4) ? *(DWORD *)(obj + 0x274) : 0, (long)st, b18e, *(DWORD *)(0x730520 + 0x48),
                   (r48 == 1 && st != 9 && st != 0xa && st != 0xf && st != 0x1c && !b18e) ? "deberia salir SOLTAR" : "NO sale soltar");
         }
     }
