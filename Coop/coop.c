@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp166"
+#define COOP_VERSION "1.3-exp167"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1210,6 +1210,19 @@ static void msgsend_body(BYTE *m, int a, int b)
     if (g_log && m && !IsBadReadPtr(m, 0x1c)) {
         DWORD ra = (DWORD)__builtin_return_address(0), type = *(WORD *)(m + 0x10), kind = *(DWORD *)m, dst = *(DWORD *)(m + 4);
         BYTE *dp = *(BYTE **)(m + 0x18);
+        /* exp167: orden "tipo 2" a entidades creadas al vuelo (ids 0x30000+, p. ej. la TNT lanzada): quien la
+         * manda (pila) y que clase de entidad la recibe (vtabla y la del remitente) */
+        if (type == 2 && dst >= 0x30000 && dst < 0x40000) {
+            static int n2;
+            if (n2 < 40) {
+                DWORD *sp = (DWORD *)__builtin_frame_address(0), r[10] = {0}, k = 0, j;
+                BYTE *to = ((BYTE *(__cdecl *)(DWORD))0x513f40)(dst);
+                n2++;
+                for (j = 1; j < 200 && k < 10 && !IsBadReadPtr(sp + j, 4); j++) if (sp[j] > 0x401000 && sp[j] < 0x6b0000) r[k++] = sp[j];
+                logf_("orden tipo 2: origen %08lx -> %08lx (vtabla %08lx) | pila %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx",
+                      kind, dst, to && !IsBadReadPtr(to, 4) ? *(DWORD *)to : 0, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]);
+            }
+        }
         int i;
         /* exp96: mensaje 0x14 = estado de objetivo (Snipe_ServerEntity_Event_Game 0x59a960 -> marcador
          * de la lista de objetivos 0x580ac0): datos +0 posicion, +0xc GUID, +0x10 tipo | banderas */
