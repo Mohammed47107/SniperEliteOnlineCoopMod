@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp159"
+#define COOP_VERSION "1.3-exp160"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1004,10 +1004,38 @@ static void patch_call_to(DWORD at, DWORD expect, void *fn)
  * personaje = GUID del cuerpo), la accion de soltar sale de preguntar al cuerpo: objeto 0x513f40(guid),
  * su metodo +0x9c (proveedor) y el +0x48(0) del proveedor (1 = se puede); luego el estado del portador
  * (0x513f90(personaje->d0 + 0x5c, 2): 9/0xa/0xf/0x1c lo impiden) y +0x18e. Se anota cuando cambia. */
+/* exp160: en coop (modos 2 y 4) a los aliados heridos (p. ej. el companero de Karlshorst) se les da el
+ * director de herido del coop (vtabla 0x730520, para reanimar) en vez del de cuerpos (0x72fe78). Su metodo
+ * +0x48 (0x5faff0) responde 0 cuando el herido vivo ya va cargado, asi que no sale "soltar". El de cuerpos
+ * (0x5f8e70) responde 4 (soltar herido). Mientras se arman las acciones del jugador que lo lleva, se
+ * responde 4 como en la campana (solo NPC, no jugadores 1000/1001). */
+static BYTE *g_actCh;
+static volatile LONG g_dropFixed;
+typedef DWORD (__fastcall *PFN_PROV48)(BYTE *, void *, int);
+static DWORD __fastcall hkCoopCasualty48(BYTE *dir, void *u, int searching)
+{
+    DWORD r = ((PFN_PROV48)0x5faff0)(dir, u, searching);
+    if (!r && !searching && g_actCh && dir && !IsBadReadPtr(dir + 8, 4)) {
+        BYTE *b = *(BYTE **)(dir + 8);
+        if (b && !IsBadReadPtr(b, 0x300) && !IsBadReadPtr(*(BYTE **)(b + 4), 0xc)) {
+            BYTE *vb = *(BYTE **)(b + 4);
+            DWORD guid = *(DWORD *)(b + *(int *)(vb + 4) + 8);
+            float hp = *(float *)(b + *(int *)(vb + 8) + 0x30);
+            if (guid != 1000 && guid != 1001 && hp > 0.f && *(DWORD *)(g_actCh + 0x184) == guid) {
+                if (InterlockedIncrement(&g_dropFixed) == 1) logf_("soltar: herido guid %lu con director del coop -> se ofrece soltar (4)", guid);
+                r = 4;
+            }
+        }
+    }
+    return r;
+}
 static void __fastcall hkActions(BYTE *act, void *u)
 {
     static DWORD last[6];
+    g_actCh = (act && !IsBadReadPtr(act + 0x144, 4)) ? *(BYTE **)(act + 0x144) : NULL;
+    if (g_actCh && IsBadReadPtr(g_actCh, 0x300)) g_actCh = NULL;
     ((void (__fastcall *)(BYTE *, void *))0x5e8130)(act, u);
+    g_actCh = NULL;
     if (g_log && act && !IsBadReadPtr(act + 0x144, 4)) {
         BYTE *ch = *(BYTE **)(act + 0x144), *obj = NULL, *prov = NULL, *d0;
         DWORD guid, r48 = 0xffff, st = 0xffff, b18e = 0xff;
@@ -3575,6 +3603,14 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 }
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 patch_call_to(0x5e8972, 0x5e8130, (void *)hkActions); /* exp159 */
+                {   /* exp160: soltar al herido aliado (director de herido del coop) */
+                    DWORD *slot = (DWORD *)(0x730520 + 0x48), oldp;
+                    if (*slot == 0x5faff0) {
+                        VirtualProtect(slot, 4, PAGE_READWRITE, &oldp);
+                        *slot = (DWORD)hkCoopCasualty48;
+                        VirtualProtect(slot, 4, oldp, &oldp);
+                    } else logf_("soltar: vtabla 0x730520+0x48 inesperada (%08lx)", *slot);
+                }
                 {   /* exp124: antes solo se instalaba con Log=1 */
                     static const BYTE eC[] = {0x64, 0xa1, 0x00, 0x00, 0x00, 0x00};
                     oCanSpawn = (PFN_CANSPAWN)detour(0x591700, (void *)hkCanSpawn, 6, eC);
