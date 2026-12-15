@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp165"
+#define COOP_VERSION "1.3-exp166"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1009,6 +1009,24 @@ static void patch_call_to(DWORD at, DWORD expect, void *fn)
  * +0x48 (0x5faff0) responde 0 cuando el herido vivo ya va cargado, asi que no sale "soltar". El de cuerpos
  * (0x5f8e70) responde 4 (soltar herido). Mientras se arman las acciones del jugador que lo lleva, se
  * responde 4 como en la campana (solo NPC, no jugadores 1000/1001). */
+/* exp166 (diagnostico, Log=1): cada explosion de objeto (0x523970, desde 0x526382 y 0x57b8b1) anota las
+ * direcciones de retorno de la pila, para ver que provoca que la TNT lanzada estalle al acercarse un jugador. */
+static int __cdecl explo_log(DWORD site, void *a, DWORD b, DWORD c)
+{
+    static int n;
+    int r = ((int (__cdecl *)(void *, DWORD, DWORD))0x523970)(a, b, c);
+    if (g_log && n < 40) {
+        DWORD *sp = (DWORD *)__builtin_frame_address(0), ra[8] = {0}, k = 0, j;
+        n++;
+        for (j = 1; j < 160 && k < 8 && !IsBadReadPtr(sp + j, 4); j++)
+            if (sp[j] > 0x401000 && sp[j] < 0x6b0000 && sp[j] != site + 5) ra[k++] = sp[j];
+        logf_("explosion: desde %08lx radio %.1f | pila %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx", site, *(float *)&b,
+              ra[0], ra[1], ra[2], ra[3], ra[4], ra[5], ra[6], ra[7]);
+    }
+    return r;
+}
+static int __cdecl hkExplo1(void *a, DWORD b, DWORD c) { return explo_log(0x526382, a, b, c); }
+static int __cdecl hkExplo2(void *a, DWORD b, DWORD c) { return explo_log(0x57b8b1, a, b, c); }
 static BYTE *g_actCh;
 static volatile LONG g_dropFixed;
 typedef DWORD (__fastcall *PFN_PROV48)(BYTE *, void *, int);
@@ -3671,6 +3689,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 patch_call_to(0x56f2f0, 0x591860, (void *)resp_spawn);
                 patch_call_to(0x5e8972, 0x5e8130, (void *)hkActions); /* exp159 */
                 patch_call_to(0x5f9f95, 0x632420, (void *)hkDropSpace1); /* exp162 */
+                if (g_log) { patch_call_to(0x526382, 0x523970, (void *)hkExplo1); patch_call_to(0x57b8b1, 0x523970, (void *)hkExplo2); } /* exp166 */
                 patch_call_to(0x5f9fef, 0x632420, (void *)hkDropSpace2);
                 {   /* exp160: soltar al herido aliado (director de herido del coop) */
                     DWORD *slot = (DWORD *)(0x730520 + 0x48), oldp;
