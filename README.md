@@ -1,6 +1,11 @@
 # SniperEliteOnlineCoopMod — Sniper Elite (2005, PC Steam): coop online
 
-> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero hay muchos errores conocidos (IA irregular, música, paso a la siguiente misión...). La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
+> [!IMPORTANT]
+> **Sin Ultimate ASI Loader el mod no hace nada.** Descarga la versión de 32 bits (x86) [aquí](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases) y copia su `dinput8.dll` junto a `SniperElite.exe`.
+>
+> **The mod does nothing without Ultimate ASI Loader.** Get the 32-bit (x86) version [here](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases) and copy its `dinput8.dll` next to `SniperElite.exe`.
+
+> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero todavía hay errores conocidos. La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
 Mod que permite jugar la **campaña de Sniper Elite en coop por red**, al estilo "Seamless Coop": cada jugador en su PC y a pantalla completa, como en un jugador.
 
@@ -17,6 +22,8 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - El equipo se conserva entre misiones de la misma operación, como en la campaña. Al fallar, se reinicia con el equipo con el que se empezó. Al reaparecer tras morir se vuelve con lo que se llevaba.
 - Sin la pantalla "Objectives / Click Ready": el Ready se manda solo y al empezar cada nivel se reaparece sin hacer clic (el aviso de reaparecer todavía se ve unos segundos).
 - Reanimar al compañero.
+- Los NPC ven, atacan y mueren como en la campaña (plugin aparte `SniperElite.CoopIA.asi`), y los bandos enemigos se atacan entre ellos.
+- Plantar TNT, bombas de tiempo y trampas de cable.
 - NPC, cinemáticas y bombas de tiempo de la misión. Se pueden completar enteras Karlshorst, Supply Raid y Nordsig HW Plant.
 - Contador de puntos coop.
 - Fin de misión: si se falla, se reinicia la misión para todos; si se cumple, todos pasan a la siguiente misión de la campaña (todavía sin pantalla de resumen).
@@ -27,7 +34,7 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Objetivos como en la campaña: la brújula apunta al objetivo activo, Tab abre el mapa de Inteligencia (objetivos, descripción y posición de los jugadores) y los objetivos cumplidos se marcan para todos.
 - HUD de la campaña en online: indicador de camuflaje (0-75 %, cambia según lo oculto que estés), reloj de la brújula con la hora de cada misión, monitor de pulsaciones solo en la mira, números de la lista de objetos recogidos y de la rueda de objetos.
 - Minimapa también en la campaña (opcional) y HUD ajustable para pantalla ancha (ver más abajo).
-- Cargar cadáveres y heridos vivos al hombro y soltarlos (todavía con animaciones raras; el compañero de Karlshorst solo se suelta en la cinemática).
+- Cargar cadáveres y heridos vivos al hombro y soltarlos (todavía con alguna animación rara).
 - Música dinámica de la campaña (ambiente, combate y siguiente tema): ya no se queda en silencio al acabar el primer tema.
 - Los avisos de bajas y bonificaciones ("Silent Kill!", "Long Range Head Shot!"...) se ven como en la campaña, sin sonido y sin cortar la música.
 - Pasar de misión sin que el anfitrión eche al jugador 2 mientras carga ("client not in game").
@@ -47,7 +54,7 @@ Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 ## Instalación
 
 1. Instala Ultimate ASI Loader (`dinput8.dll`) en la carpeta del juego, si no lo tienes.
-2. Copia `SniperElite.Coop.asi` (de la sección [Releases](../../releases)) a la carpeta `scripts\` del juego.
+2. Descarga el `.zip` de [Releases](../../releases) y descomprímelo en la carpeta del juego (donde está `SniperElite.exe`).
 3. Abre el juego una vez para que se cree `scripts\SniperElite.Coop.ini`.
 
 ## Cómo jugar
@@ -128,6 +135,7 @@ MinGW de 32 bits:
 
 ```
 gcc -O2 -shared -s -o SniperElite.Coop.asi Coop\coop.c -static-libgcc -lwsock32
+gcc -O2 -shared -s -o SniperElite.CoopIA.asi IA\coopia.c -static-libgcc
 ```
 
 ## Aviso

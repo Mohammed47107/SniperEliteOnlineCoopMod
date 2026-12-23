@@ -2,11 +2,11 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp156** (2026-12-05, anfitrión solo). Publicada como v1.3 alpha 14. Instalada para la próxima prueba: **v1.3-exp156**.
+Última prueba: **v1.3-exp169** con el plugin de IA ia13 (2026-12-15). Versión de la alpha 15: **v1.3-exp170** + IA **ia14** (solo cambian valores de fábrica: coop local y diagnóstico de la IA apagados).
 
 ## Criterios para pasar a beta
 
-Estado actual (v1.3 alpha 13, exp143): **alpha jugable (experimental)**. Pasa a beta cuando se cumpla todo esto:
+Estado actual (v1.3 alpha 15, exp170): **alpha jugable (experimental)**. Pasa a beta cuando se cumpla todo esto:
 
 1. **Campaña completa:** todas las misiones se pueden terminar en coop de principio a fin. Confirmadas hasta ahora: Karlshorst, Supply Raid y Nordsig HW Plant.
 2. **Nada que obligue a reiniciar o deje trabado:** IA que no reacciona o no se ve (8, Supply Raid), objetivos o eventos que no se activan (13, tanques de Karlshorst; 12, cargar al herido y plantar TNT; 36), desconexiones (33), congelados (24) y crashes.

@@ -4,7 +4,7 @@
  * Plugin aparte del coop (SniperElite.Coop.asi): todo lo que toca la IA de los NPC va aqui, para poder
  * activarlo o desactivarlo sin tocar el coop. Se configura en scripts\SniperElite.CoopIA.ini:
  *   [IA] Activado=1   ; 0 = el plugin no hace nada
- *        Log=1        ; diagnostico en scripts\SniperElite.CoopIA.log
+ *        Log=0        ; 1 = diagnostico en scripts\SniperElite.CoopIA.log
  * Solo actua en el coop en red (modo de partida 0x7e33b0 == 4).
  *
  * ia1 (diagnostico): cada 2 s anota los jugadores (personajes del servidor, vtabla 0x7197f8) y los NPC con
@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia13"
+#define IA_VERSION "ia14"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -800,7 +800,7 @@ static void load_ini(void)
                   "; Plugin aparte del coop: con Activado=0 no hace nada.\n\n"
                   "[IA]\n"
                   "Activado=1   ; 1 = arreglos de la IA en el coop en red, 0 = IA como sin el plugin\n"
-                  "Log=1        ; 1 = diagnostico en SniperElite.CoopIA.log\n"
+                  "Log=0        ; 1 = diagnostico en SniperElite.CoopIA.log\n"
                   "PensarSiempre=1         ; 1 = los NPC piensan aunque su zona no se vea desde la camara\n"
                   "MuertesCampana=1        ; 1 = los NPC mueren como en la campana (ragdoll solo con explosiones)\n"
                   "DistanciaPensar=150     ; metros a un jugador\n"
@@ -811,7 +811,7 @@ static void load_ini(void)
         }
     }
     g_on = GetPrivateProfileIntA("IA", "Activado", 1, g_ini);
-    g_log = GetPrivateProfileIntA("IA", "Log", 1, g_ini);
+    g_log = GetPrivateProfileIntA("IA", "Log", 0, g_ini);
     g_wake = GetPrivateProfileIntA("IA", "DespertarNPC", 0, g_ini);
     g_wakeDist = GetPrivateProfileIntA("IA", "DistanciaDespertar", 50, g_ini);
     g_rayFix = GetPrivateProfileIntA("IA", "VistaAlCuerpo", 1, g_ini);
