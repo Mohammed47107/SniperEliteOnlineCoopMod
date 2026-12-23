@@ -4,7 +4,7 @@
 
 Mod que permite jugar la **campaña de Sniper Elite en coop por red**, al estilo "Seamless Coop": cada jugador en su PC y a pantalla completa, como en un jugador.
 
-Es la continuación del coop en pantalla dividida de [SniperEliteLocalCoopMod](https://github.com/Mohammed47107/SniperEliteLocalCoopMod). Usa el mismo plugin (`SniperElite.Coop.asi`), que sigue incluyendo el coop local.
+Es la continuación del coop en pantalla dividida de [SniperEliteLocalCoopMod](https://github.com/Mohammed47107/SniperEliteLocalCoopMod). Usa el mismo plugin (`SniperElite.Coop.asi`), que sigue incluyendo el coop local (**apagado de fábrica desde exp170**: se activa con F9 en el menú o con `Activado=1` en `[Coop]`).
 
 No contiene ni distribuye archivos del juego: todo es código propio.
 

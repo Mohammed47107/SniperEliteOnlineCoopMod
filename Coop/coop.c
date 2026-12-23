@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp169"
+#define COOP_VERSION "1.3-exp170"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -43,7 +43,7 @@ static int g_csLogs;
 
 /* ---- Configuracion ---- */
 static char g_dir[MAX_PATH], g_ini[MAX_PATH];
-static int  g_enabled = 1, g_toggleKey = VK_F9, g_log = 0;
+static int  g_enabled = 0, g_toggleKey = VK_F9, g_log = 0;
 static int  g_p2Pad = 1;
 static int  g_autoAim = 1;      /* 0 = PC, 1 = Lock Target fuerza fijado, 2 = siempre */
 static float g_scopeRatio = 0.51f, g_scopeZoom = 1.6f;
@@ -225,7 +225,7 @@ static void write_default_ini(void)
         ";      \"Single Player Game\" se juega en pantalla dividida para dos jugadores.\n"
         ";      Jugador 1 = teclado y raton (tus controles normales). Jugador 2 = mando.\n\n"
         "[Coop]\n"
-        "Activado=1          ; 1 = las misiones se juegan en coop, 0 = un jugador normal\n"
+        "Activado=0          ; coop LOCAL en pantalla dividida: 1 = las misiones de un jugador se juegan en coop, 0 = un jugador normal (no afecta al online)\n"
         "TeclaAlternar=F9    ; tecla para activar/desactivar el coop desde el menu (se aplica en la siguiente mision)\n"
         "Log=0               ; 1 = escribir SniperElite.Coop.log para diagnosticar problemas\n\n"
         "[Jugador2]\n"
@@ -292,7 +292,7 @@ static void load_config(void)
     int i;
     snprintf(g_ini, sizeof g_ini, "%sSniperElite.Coop.ini", g_dir);
     if (GetFileAttributesA(g_ini) == INVALID_FILE_ATTRIBUTES) write_default_ini();
-    g_enabled = GetPrivateProfileIntA("Coop", "Activado", 1, g_ini);
+    g_enabled = GetPrivateProfileIntA("Coop", "Activado", 0, g_ini);
     g_log     = GetPrivateProfileIntA("Coop", "Log", 0, g_ini);
     ini_str("Coop", "TeclaAlternar", "F9", v, sizeof v);
     g_toggleKey = parse_vk(v);
