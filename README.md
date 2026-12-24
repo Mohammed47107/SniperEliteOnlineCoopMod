@@ -142,6 +142,14 @@ gcc -O2 -shared -s -o SniperElite.CoopIA.asi IA\coopia.c -static-libgcc
 
 Mod no oficial, sin relación con Rebellion. Necesitas tu propia copia de Sniper Elite (Steam). Este repositorio no contiene ningún archivo del juego.
 
+## Hecho por amor al juego
+
+Este proyecto es **gratuito y sin ánimo de lucro**. Está hecho por aficionados, por puro amor a Sniper Elite: no se vende ni se gana dinero con él.
+
+**Si tienes derechos sobre el juego** y crees que algo de este repositorio cruza un límite, avísanos abriendo un [issue](../../issues), por favor. Lo revisaremos y retiraremos lo que haga falta lo antes posible, sin necesidad de llegar a una reclamación formal (DMCA).
+
+*This is a **free, non-profit** fan project, made purely out of love for Sniper Elite. It is not sold and makes no money. **If you hold rights to the game** and believe anything here crosses a line, please let us know by opening an [issue](../../issues). We will review it and remove whatever is needed as soon as possible, with no need for a formal DMCA claim.*
+
 ## Créditos
 
 - **Mohammed47107**: idea del proyecto, pruebas, investigación del juego y dirección del mod.
