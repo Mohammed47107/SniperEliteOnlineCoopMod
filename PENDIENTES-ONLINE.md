@@ -40,6 +40,13 @@ Lo demás (animaciones, HUD, detalles de música, cámara de bala...) es pulido:
 - Nordsig HW Plant se puede completar entera, incluidas las bombas de tiempo para destruir las puertas.
 - En Missing Contact los rusos atacan bien a los jugadores y reaccionan a las granadas.
 
+## Prioridad máxima
+
+46. **Trucos del juego en coop online: Reb00, Stealth y Panzer** (usuario, 2026-12-27). Que funcionen en red como en la campaña. *Lo que se sabe:*
+    - Se activan con el nombre del perfil: 0x611850 lo compara y guarda un bit en perfil+0xe28 (1 panzer, 2 stealth, 8 reb00). El juego los consulta con 0x60d8b0 (Panzer: balas explosivas), 0x60d990 (Stealth: balas silenciosas) y 0x60da00 (Reb00: página de trucos en el menú de pausa), y las tres responden que no si la partida es en red (0x60d650).
+    - Casillas del menú Reb00: bits de jugador local +0x74 (0 dios, 1 silencio, 2 invisible, 3 munición, 4 proyectiles); las alternan 0x563ec0 + 0x10 × bit, con el mensaje 0x800d al personaje (0x56c4b0: +0x238).
+    - *Por mirar:* quién hace la consulta en red, el anfitrión o el PC de cada jugador, y si el mensaje 0x800d llega al personaje del jugador 2. Las balas y el daño los lleva el anfitrión.
+
 ## Errores conocidos (sin prioridad todavía)
 
 ### Jugadores
@@ -150,7 +157,8 @@ Orden de la campaña (campo "siguiente" de la tabla de misiones 0x757538) y hora
 level02c, level07a-c y level08c están en la tabla pero no forman parte de la campaña.
 
 45. **Enemigos a los que nadie puede acertar en partidas largas** (usuario, 2026-12-27): disparan y hacen daño, pero las balas los atraviesan. **Causa confirmada con la partida abierta:** todo lo que una bala o una mirada puede tocar ocupa una casilla de 768 (0x8052f8), y el juego no la devuelve cuando algo desaparece (armas soltadas, objetos recogidos, soldados). Con las 768 ocupadas, lo que aparece después es intocable. **exp174: cada segundo se sueltan las casillas sin dueño (0x620290). SIN PROBAR.** Los impactos se calculan en el PC de quien dispara: todos necesitan la exp174. El registro anota cuántas se devuelven y avisa si se llenan.
-44. **Los tanques no apuntan ni disparan el cañón** (antes dentro del 13). Desde la ia11 se mueven, pero no atacan, tampoco entre ellos. **Causa encontrada leyendo el código (2026-12-27):** el tanque elige blanco con el mismo cerebro y la misma vista que un soldado (0x55b020 → 0x55adf0 → 0x55a410 → 0x5a8df0 → 0x5b4460 → 0x5b5bd0), y la vista pregunta otra vez si la zona se ve desde una cámara (0x5b5c0f). El arreglo de la IA solo forzaba esa respuesta mientras se actualizaba un soldado. **ia15: también para los tanques. SIN PROBAR.**
+44. ✅ ~~**Los tanques no apuntan ni disparan el cañón**~~ **RESUELTO (2026-12-27, ia15)** (antes dentro del 13). Desde la ia11 se mueven, pero no atacan, tampoco entre ellos. **Causa encontrada leyendo el código (2026-12-27):** el tanque elige blanco con el mismo cerebro y la misma vista que un soldado (0x55b020 → 0x55adf0 → 0x55a410 → 0x5a8df0 → 0x5b4460 → 0x5b5bd0), y la vista pregunta otra vez si la zona se ve desde una cámara (0x5b5c0f). El arreglo de la IA solo forzaba esa respuesta mientras se actualizaba un soldado. **ia15: también para los tanques. Confirmado en el Reichstag (level02d), con el anfitrión solo:** ven a jugadores y soldados, disparan la ametralladora y el cañón apuntó y disparó dos veces al jugador.
+    - *Tanques quietos al empezar:* cargan dormidos (+0xc, bit 0) hasta que un disparador del nivel los despierta (mensaje 3); en red también llega. En level02d despertaron 101367 y 100570 al avanzar; 100568 y 100569 seguían dormidos. En el registro, un tanque dormido sale como "actua 0".
     - *Cómo dispara:* ranura 0 = cañón (0x55a710), ranura 1 = ametralladora (dentro de 0x55a410). El cañón exige además un tripulante sentado (0x558f20: estado 3 en los asientos, +0x1bc, +0x34) y el arma cargada (0x515700, 0x559a40). Contra jugadores y otros humanos solo tira si el nivel lo permite (+0x1cc y +0x1cd del tanque, 0x558b00); a los vehículos les suma puntos.
     - *Registro de la ia15 (Log=1):* cada unos 10 s, una línea por tanque con permiso de disparo, asientos, blanco y giro de cada arma y candidatos; además, cada cañonazo.
     - *Si sigue sin disparar:* mirar en esa línea si faltan candidatos (vista), blanco (reglas del nivel) o tripulante sentado, y compararlo con la campaña.
