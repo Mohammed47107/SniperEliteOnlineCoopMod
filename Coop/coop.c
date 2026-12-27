@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp171"
+#define COOP_VERSION "1.3-exp172"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -253,6 +253,19 @@ static void write_default_ini(void)
         "AvisosOcultos=      ; avisos que no se muestran (tipos en hex, p. ej. 58-62,68-7a: bonificaciones y bajas)\n"
         "IPHost=             ; solo el que se une por Internet sin VPN: IP publica del anfitrion (o nombre; :puerto si no es 3658).\n"
         "                    ; Su partida sale en la busqueda LAN. El anfitrion abre el puerto UDP 3658 en su router.\n"
+        "\n[ReglasOnline]\n"
+        "; Reglas de la partida del coop en red (las del menu Dificultad de la campana). Solo cuentan las del anfitrion:\n"
+        "; los demas las reciben solos. Se leen al crear la partida y al empezar cada mision.\n"
+        "Dificultad=2        ; 0 = Novato, 1 = Tirador, 2 = Francotirador, 3 = Sniper Elite, -1 = no tocar nada\n"
+        "; Lo de abajo es opcional: vacio = lo que traiga esa dificultad\n"
+        "DificultadIA=       ; 0 = muy facil, 1 = facil, 2 = media, 3 = dificil\n"
+        "RadioGranada=       ; 0 = Hollywood (8 m), 1 = realista (20 m)\n"
+        "Gravedad=           ; 1 = la bala cae con la distancia, 0 = no\n"
+        "Viento=             ; 1 = el viento desvia la bala, 0 = no\n"
+        "Postura=            ; 1 = la postura cambia la punteria, 0 = no\n"
+        "Pulsaciones=        ; 1 = el pulso cambia la punteria, 0 = no\n"
+        "VaciarPulmon=       ; segundos que se puede estabilizar la mira (de 1 a 99; el juego usa 25, 17 y 10)\n"
+        "VisorInstantaneo=   ; 1 = si, 0 = no (no depende de la dificultad)\n"
         "\n[Miras]\n"
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
@@ -499,6 +512,66 @@ static int mission_by_name(const char *nm)
     return -1;
 }
 
+/* exp172: reglas de la partida (menu "Dificultad" de la campana) en el coop en red. Bloque de opciones del
+ * modo (+0x9c del objeto 0x7e3318): +0 preset (puntos), +4 estructura de dificultad (0x60dbf0): +0 preset,
+ * +4 dificultad de la IA 0-3, +8 granada realista, +9 (sin uso conocido), +0xa gravedad, +0xb viento,
+ * +0xc postura, +0xd pulsaciones, +0xe visor instantaneo, +0x10 segundos de vaciar pulmon. Presets del
+ * juego: 0x75db68 (4 x 20 bytes; 0x60eb30 los aplica sin tocar el visor). El servidor manda el bloque
+ * entero a los clientes (mensaje 0x8032 -> SetGameMode 0x60d390): solo cuenta el ini del anfitrion.
+ * 0x7e3960 = copia "pendiente", que 0x617660 pone en uso al empezar cada ronda y reenvia si cambio. */
+#define RULES_SEC "ReglasOnline"
+static const char *g_ruleName[4] = {"Novato", "Tirador", "Francotirador", "Sniper Elite"};
+static int rule_int(const char *key, int lo, int hi)   /* -1 = vacio o no valido: lo que diga la dificultad */
+{
+    char v[32];
+    int n;
+    ini_str(RULES_SEC, key, "", v, sizeof v);
+    if (!v[0]) return -1;
+    if (hi == 1 && (v[0] == 's' || v[0] == 'S')) return 1;
+    if (hi == 1 && (v[0] == 'n' || v[0] == 'N')) return 0;
+    n = atoi(v);
+    if (((v[0] < '0' || v[0] > '9') && v[0] != '-') || n < lo || n > hi) {
+        if (strcmp(v, "-1")) logf_("reglas: %s=%s no vale (de %d a %d); se deja lo de la dificultad", key, v, lo, hi);
+        return -1;
+    }
+    return n;
+}
+static void rules_log(const char *when, const BYTE *o)
+{
+    int d = *(const int *)(o + 4), ia = *(const int *)(o + 8);
+    if (!g_log) return;
+    logf_("reglas (%s): dificultad %d %s, IA %d, granada %s, gravedad %d, viento %d, postura %d, pulsaciones %d, vaciar pulmon %d, visor instantaneo %d",
+          when, d, d >= 0 && d < 4 ? g_ruleName[d] : "?", ia, o[0xc] ? "realista 20 m" : "Hollywood 8 m",
+          o[0xe], o[0xf], o[0x10], o[0x11], *(const int *)(o + 0x14), o[0x12]);
+}
+static void rules_apply(BYTE *o, const char *when)   /* o = bloque de opciones del modo */
+{
+    static const struct { const char *key; int off; } flag[] = {
+        {"RadioGranada", 0xc}, {"Gravedad", 0xe}, {"Viento", 0xf}, {"Postura", 0x10}, {"Pulsaciones", 0x11}, {"VisorInstantaneo", 0x12},
+    };
+    int d = rule_int("Dificultad", 0, 3), v, i;
+    rules_log("antes", o);
+    if (d >= 0) {
+        BYTE scope = o[0x12];
+        *(int *)o = d;
+        memcpy(o + 4, (const BYTE *)0x75db68 + d * 20, 20);
+        o[0x12] = scope;
+    }
+    if ((v = rule_int("DificultadIA", 0, 3)) >= 0) *(int *)(o + 8) = v;
+    if ((v = rule_int("VaciarPulmon", 1, 99)) >= 0) *(int *)(o + 0x14) = v;
+    for (i = 0; i < (int)(sizeof flag / sizeof flag[0]); i++)
+        if ((v = rule_int(flag[i].key, 0, 1)) >= 0) o[flag[i].off] = (BYTE)v;
+    rules_log(when, o);
+}
+/* 0x617660(ajustes, 1): el servidor pone en uso los ajustes pendientes al empezar una ronda */
+static char __cdecl rules_round(BYTE *set, int full)
+{
+    if (g_online && g_onlineRules == MODE_COOP_NET && *(BYTE *)0x804a14 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET &&
+        (DWORD)set == 0x7e3960 && *(DWORD *)(set + 0x98) == MODE_COOP_NET)
+        rules_apply(set + 0x9c, "nueva ronda");
+    return ((char (__cdecl *)(BYTE *, int))0x617660)(set, full);
+}
+
 static void __cdecl hkSetType(DWORD m)
 {
     if (g_online && m == MODE_DEATHMATCH) { logf_("online: tipo de partida 8 -> %d", g_onlineRules); m = g_onlineRules; }
@@ -517,6 +590,10 @@ static void __cdecl hkCopyAll(BYTE *d)
         logf_("online (servidor): partida Deathmatch -> coop en red, mision %s", g_onlineLevel);
         d = g_modeBuf;
     }
+    if (g_online && g_onlineRules == MODE_COOP_NET && d && !IsBadReadPtr(d, sizeof g_modeBuf) && *(DWORD *)(d + 0x98) == MODE_COOP_NET) {
+        if (d != g_modeBuf) { memcpy(g_modeBuf, d, sizeof g_modeBuf); d = g_modeBuf; }
+        rules_apply(g_modeBuf + 0x9c, "anfitrion");   /* exp172 */
+    }
     oCopyAll(d);
 }
 static void __cdecl hkSetMode(BYTE *d, void *blk)
@@ -532,6 +609,8 @@ static void __cdecl hkSetMode(BYTE *d, void *blk)
         d = g_modeBuf2;
     }
     if (g_log && d && !IsBadReadPtr(d, 0x9c)) logf_("online: SetGameMode modo=%lu", *(DWORD *)(d + 0x98));
+    if (d && blk && !IsBadReadPtr(d, 0x9c) && !IsBadReadPtr(blk, 0x20) && *(DWORD *)(d + 0x98) == MODE_COOP_NET)
+        rules_log("recibidas del anfitrion", (const BYTE *)blk);   /* exp172 */
     oSetMode(d, blk);
 }
 
@@ -3766,6 +3845,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         /* exp102: monitor de pulsaciones (0x504890): en red se pone junto a la brujula y queda
                          * siempre visible (tapa el camuflaje); en campana solo sale al usar la mira */
                         0x504894, 0x5048a2,
+                        /* exp172: pulso de la mira (0x501750): en red usa siempre x0,75 y no mira las reglas
+                         * Pulsaciones y Postura; en campana si */
+                        0x501782,
                     };
                     int k;
                     for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
@@ -3831,6 +3913,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 patch_call_to(0x5f9f95, 0x632420, (void *)hkDropSpace1); /* exp162 */
                 patch_call_to(0x5556bd, 0x5543a0, (void *)hkMineProx); /* exp168 */
                 bala_install(); /* exp171 */
+                patch_call_to(0x61777e, 0x617660, (void *)rules_round); /* exp172 */
+                patch_call_to(0x618f94, 0x617660, (void *)rules_round);
+                patch_call_to(0x61b57f, 0x617660, (void *)rules_round);
                 if (g_log) { patch_call_to(0x526382, 0x523970, (void *)hkExplo1); patch_call_to(0x57b8b1, 0x523970, (void *)hkExplo2); } /* exp166 */
                 patch_call_to(0x5f9fef, 0x632420, (void *)hkDropSpace2);
                 {   /* exp160: soltar al herido aliado (director de herido del coop) */
