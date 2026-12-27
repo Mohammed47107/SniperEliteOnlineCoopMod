@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp176"
+#define COOP_VERSION "1.3-exp177"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -268,7 +268,7 @@ static void write_default_ini(void)
         "VisorInstantaneo=   ; 1 = si, 0 = no (no depende de la dificultad)\n"
         "\n[TrucosOnline]\n"
         "; Trucos del juego en el coop en red, para todos los jugadores a la vez. Solo cuentan los del anfitrion:\n"
-        "; los demas los reciben solos. Se leen al crear la partida y al empezar cada mision.\n"
+        "; los demas los reciben solos. Se pueden cambiar con el juego abierto.\n"
         "Reb00=0             ; 1 = pagina de trucos en el menu de pausa (modo dios, municion, silencio, invisible); cada jugador elige los suyos\n"
         "Panzer=0            ; 1 = balas explosivas en los rifles con mira\n"
         "Stealth=0           ; 1 = los rifles con mira no hacen ruido: los enemigos no oyen los disparos\n"
@@ -581,11 +581,23 @@ static void cheats_log(const char *when, const BYTE *o)
     int b = (o[0xd] & 0xf0) == 0xa0 ? o[0xd] & 0xf : 0;
     if (g_log) logf_("trucos (%s): Reb00 %d, Panzer %d, Stealth %d", when, (b & CHEAT_REB00) != 0, (b & CHEAT_PANZER) != 0, (b & CHEAT_STEALTH) != 0);
 }
+static volatile int g_cheatIni;   /* exp177: lo que pide el ini, releido cada 0,5 s */
+static int cheats_ini(void)
+{
+    return (GetPrivateProfileIntA("TrucosOnline", "Panzer", 0, g_ini) == 1 ? CHEAT_PANZER : 0)
+         | (GetPrivateProfileIntA("TrucosOnline", "Stealth", 0, g_ini) == 1 ? CHEAT_STEALTH : 0)
+         | (GetPrivateProfileIntA("TrucosOnline", "Reb00", 0, g_ini) == 1 ? CHEAT_REB00 : 0);
+}
+/* lo que quiere el anfitrion ahora: el ini y, ademas, lo que contesten las consultas del propio juego en su PC */
+static int cheats_want(void)
+{
+    return g_cheatIni | (((char (__cdecl *)(void))0x60d8b0)() ? CHEAT_PANZER : 0) | (((char (__cdecl *)(void))0x60d990)() ? CHEAT_STEALTH : 0);
+}
 static void cheats_apply(BYTE *o, const char *when)   /* o = bloque de opciones del modo */
 {
-    int b = (GetPrivateProfileIntA("TrucosOnline", "Panzer", 0, g_ini) == 1 ? CHEAT_PANZER : 0)
-          | (GetPrivateProfileIntA("TrucosOnline", "Stealth", 0, g_ini) == 1 ? CHEAT_STEALTH : 0)
-          | (GetPrivateProfileIntA("TrucosOnline", "Reb00", 0, g_ini) == 1 ? CHEAT_REB00 : 0);
+    int b;
+    g_cheatIni = cheats_ini();
+    b = cheats_want();
     if (b) o[0xd] = (BYTE)(0xa0 | b);
     else if ((o[0xd] & 0xf0) == 0xa0) o[0xd] = 0;
     cheats_log(when, o);
@@ -1242,9 +1254,10 @@ static char __cdecl cheat_stealth(void)
     if (cheat_bits() & CHEAT_STEALTH) return 1;
     return ((PFN_ISNET)0x60d990)();
 }
+static int g_rebClear;   /* 1 mientras se le quitan las casillas a un personaje */
 static char __cdecl cheat_reb_isnet(void)
 {
-    if (cheat_bits() & CHEAT_REB00) return 0;
+    if (g_rebClear || (cheat_bits() & CHEAT_REB00)) return 0;
     return ((PFN_ISNET)0x60d650)();
 }
 /* el servidor recibe las casillas de un jugador (vtabla del personaje 0x7197f8 +0x134) */
@@ -1270,8 +1283,29 @@ static void __fastcall hkRebMsg(BYTE *ch, void *unused, DWORD bits)
 static void __fastcall hkSpawnProt(BYTE *ch, void *unused)
 {
     ((void (__fastcall *)(BYTE *, void *))0x56d7f0)(ch, unused);
+    if (*(DWORD *)(ch + 0x238) && coop_net_now() && !(cheat_bits() & CHEAT_REB00)) {   /* el anfitrion apago Reb00 */
+        g_rebClear = 1;
+        hkRebMsg(ch, NULL, 0);
+        g_rebClear = 0;
+    }
     if ((cheat_bits() & CHEAT_REB00) && (*(DWORD *)(ch + 0x238) & 1))
         *(DWORD *)(ch + *(int *)(*(BYTE **)(ch + 4) + 8) + 0xc) &= ~1u;
+}
+/* exp177: cambios en mitad de la partida. Si cambia lo que quiere el anfitrion, se apunta en las reglas en uso y en las
+ * pendientes (0x7e3960) y se reenvian a todos con el mismo mensaje de cada ronda (0x613730(8, 0x8032, 1) ->
+ * SetGameMode en los demas PC). Asi se enteran los demas jugadores: el sonido de Stealth y la pagina de Reb00
+ * dependen de su propio PC. */
+static void cheats_tick(void)
+{
+    static DWORD last;
+    int want;
+    if (GetTickCount() - last < 250 || !coop_net_now() || !*(BYTE *)0x804a14 || !*(BYTE *)0x7e3311) return;
+    last = GetTickCount();
+    want = cheats_want();
+    if (want == cheat_bits()) return;
+    *(BYTE *)0x7e33c1 = *(BYTE *)(0x7e3960 + 0x9c + 0xd) = (BYTE)(want ? 0xa0 | want : 0);
+    ((char (__cdecl *)(int, int, int))0x613730)(8, 0x8032, 1);
+    cheats_log("cambio en vivo, enviado a todos", (const BYTE *)0x7e33b4);
 }
 /* al reaparecer o cambiar de mision el servidor crea otro personaje sin trucos: mientras haya alguna casilla
  * puesta se le repite el mensaje cada 2 s (0x56c4b0 solo vuelve a poner lo mismo) */
@@ -2364,6 +2398,7 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
     int prev = g_curLocal;
     g_gameTid = GetCurrentThreadId();
     los_gc_tick();   /* exp174 */
+    cheats_tick();   /* exp177 */
     reb_tick();   /* exp175 */
     if (g_suicideReq && InterlockedExchange(&g_suicideReq, 0)) {
         char ok = ((char (__cdecl *)(void))0x606ff0)();
@@ -3778,6 +3813,7 @@ static DWORD WINAPI key_thread(LPVOID p)
                 }
                 v = ini_float(g_hudSec, "CamuflajeTextoY", 0.67f);
                 lastHud = GetTickCount();
+                if (g_online) g_cheatIni = cheats_ini();   /* exp177 */
                 if (g_online) {   /* exp171: la camara de bala se puede cambiar con el juego abierto */
                     int bc = GetPrivateProfileIntA("Online", "CamaraBala", 1, g_ini) != 0;
                     if (bc != g_bulletCam) { g_bulletCam = bc; logf_("camara de bala: %s (cuenta la del anfitrion)", bc ? "ACTIVADA" : "desactivada"); }
