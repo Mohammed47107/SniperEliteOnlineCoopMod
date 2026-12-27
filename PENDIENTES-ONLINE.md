@@ -42,10 +42,13 @@ Lo demás (animaciones, HUD, detalles de música, cámara de bala...) es pulido:
 
 ## Prioridad máxima
 
-46. **Trucos del juego en coop online: Reb00, Stealth y Panzer** (usuario, 2026-12-27). Que funcionen en red como en la campaña. *Lo que se sabe:*
-    - Se activan con el nombre del perfil: 0x611850 lo compara y guarda un bit en perfil+0xe28 (1 panzer, 2 stealth, 8 reb00). El juego los consulta con 0x60d8b0 (Panzer: balas explosivas), 0x60d990 (Stealth: balas silenciosas) y 0x60da00 (Reb00: página de trucos en el menú de pausa), y las tres responden que no si la partida es en red (0x60d650).
-    - Casillas del menú Reb00: bits de jugador local +0x74 (0 dios, 1 silencio, 2 invisible, 3 munición, 4 proyectiles); las alternan 0x563ec0 + 0x10 × bit, con el mensaje 0x800d al personaje (0x56c4b0: +0x238).
-    - *Por mirar:* quién hace la consulta en red, el anfitrión o el PC de cada jugador, y si el mensaje 0x800d llega al personaje del jugador 2. Las balas y el daño los lleva el anfitrión.
+46. **Trucos del juego en coop online: Reb00, Stealth y Panzer** (usuario, 2026-12-27). **exp175: hecho, SIN PROBAR.** Sección `[TrucosOnline]` del ini del anfitrión (`Reb00`, `Panzer`, `Stealth`; todo a 0 de fábrica). Vale para todos los jugadores, se lee al crear la partida y al empezar cada misión, y todos necesitan la exp175.
+    - *Cómo llega a los demás:* en el byte +9 de la estructura de dificultad (0x7e33c1), que el juego manda con las reglas y no lee. Lleva la marca 0xa0 + bits (1 Panzer, 2 Stealth, 8 Reb00) para no confundirlo con el valor de los presets.
+    - *Panzer (balas explosivas):* solo lo consulta el servidor (0x51b687, 0x60d8b0) al recibir un tiro de rifle con mira de cualquier jugador; crea la explosión con 0x526360.
+    - *Stealth (balas silenciosas):* el servidor no pasa el ruido a los NPC (0x5279d6), "arma silenciosa" (0x516d09) y el sonido del disparo en cada PC (0x52a622, sonido 0xfa6). Las tres usan 0x60d990.
+    - *Reb00:* el menú de pausa (0x4f8860, se arma cada vez que se abre) se salta en red la página de trucos (0x58); ahora se añade antes del botón de salir (0x4f8bcf → 0x4f8b91). Cada jugador marca sus casillas (jugador local +0x74: 0 dios, 1 silencio, 2 invisible, 3 munición, 4 proyectiles), que van al servidor con el mensaje 0x800d, por el mismo camino que los disparos. Allí 0x56c4b0 las rechazaba en red (0x56c4b3). Al reaparecer el personaje es otro: mientras haya casillas marcadas se repite el mensaje cada 2 s.
+    - *Registro (Log=1):* `trucos (anfitrion)`, `trucos (recibidos del anfitrion)`, `menu de pausa armado…` y `trucos: jugador 1000 -> dios 1…`.
+    - *Por probar:* cada truco como anfitrión; que sigan tras morir y al pasar de misión; y con el jugador 2: que le salga la página, que le funcionen sus casillas y que sus disparos también exploten o sean silenciosos.
 
 ## Errores conocidos (sin prioridad todavía)
 

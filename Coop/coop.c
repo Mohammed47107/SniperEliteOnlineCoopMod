@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp174"
+#define COOP_VERSION "1.3-exp175"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -266,6 +266,12 @@ static void write_default_ini(void)
         "Pulsaciones=        ; 1 = el pulso cambia la punteria, 0 = no\n"
         "VaciarPulmon=       ; segundos que se puede estabilizar la mira (de 1 a 99; el juego usa 25, 17 y 10)\n"
         "VisorInstantaneo=   ; 1 = si, 0 = no (no depende de la dificultad)\n"
+        "\n[TrucosOnline]\n"
+        "; Trucos del juego en el coop en red, para todos los jugadores a la vez. Solo cuentan los del anfitrion:\n"
+        "; los demas los reciben solos. Se leen al crear la partida y al empezar cada mision.\n"
+        "Reb00=0             ; 1 = pagina de trucos en el menu de pausa (modo dios, municion, silencio, invisible); cada jugador elige los suyos\n"
+        "Panzer=0            ; 1 = balas explosivas en los rifles con mira\n"
+        "Stealth=0           ; 1 = los rifles con mira no hacen ruido: los enemigos no oyen los disparos\n"
         "\n[Miras]\n"
         "; Miras de pantalla dividida, generadas desde tus archivos en scripts\\CoopCache\n"
         "Zoom=1.6            ; tamano del visor (mas alto = mas grande, como en PS2)\n"
@@ -563,12 +569,35 @@ static void rules_apply(BYTE *o, const char *when)   /* o = bloque de opciones d
         if ((v = rule_int(flag[i].key, 0, 1)) >= 0) o[flag[i].off] = (BYTE)v;
     rules_log(when, o);
 }
+/* exp175: trucos del juego en el coop en red (Reb00, Panzer y Stealth). En la campana los da el nombre del
+ * perfil (0x611850 -> perfil+0xe28: 1 panzer, 2 stealth, 8 reb00) y las consultas dicen que no en red.
+ * Aqui los da el ini del anfitrion y viajan en el byte +9 de la estructura de dificultad (0x7e33c1, que el
+ * juego no lee), con la marca 0xa0 para no confundirlo con el valor de los presets (0 o 1). */
+#define CHEAT_PANZER 1
+#define CHEAT_STEALTH 2
+#define CHEAT_REB00 8
+static void cheats_log(const char *when, const BYTE *o)
+{
+    int b = (o[0xd] & 0xf0) == 0xa0 ? o[0xd] & 0xf : 0;
+    if (g_log) logf_("trucos (%s): Reb00 %d, Panzer %d, Stealth %d", when, (b & CHEAT_REB00) != 0, (b & CHEAT_PANZER) != 0, (b & CHEAT_STEALTH) != 0);
+}
+static void cheats_apply(BYTE *o, const char *when)   /* o = bloque de opciones del modo */
+{
+    int b = (GetPrivateProfileIntA("TrucosOnline", "Panzer", 0, g_ini) == 1 ? CHEAT_PANZER : 0)
+          | (GetPrivateProfileIntA("TrucosOnline", "Stealth", 0, g_ini) == 1 ? CHEAT_STEALTH : 0)
+          | (GetPrivateProfileIntA("TrucosOnline", "Reb00", 0, g_ini) == 1 ? CHEAT_REB00 : 0);
+    if (b) o[0xd] = (BYTE)(0xa0 | b);
+    else if ((o[0xd] & 0xf0) == 0xa0) o[0xd] = 0;
+    cheats_log(when, o);
+}
 /* 0x617660(ajustes, 1): el servidor pone en uso los ajustes pendientes al empezar una ronda */
 static char __cdecl rules_round(BYTE *set, int full)
 {
     if (g_online && g_onlineRules == MODE_COOP_NET && *(BYTE *)0x804a14 && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET &&
-        (DWORD)set == 0x7e3960 && *(DWORD *)(set + 0x98) == MODE_COOP_NET)
+        (DWORD)set == 0x7e3960 && *(DWORD *)(set + 0x98) == MODE_COOP_NET) {
         rules_apply(set + 0x9c, "nueva ronda");
+        cheats_apply(set + 0x9c, "nueva ronda");   /* exp175 */
+    }
     return ((char (__cdecl *)(BYTE *, int))0x617660)(set, full);
 }
 
@@ -593,6 +622,7 @@ static void __cdecl hkCopyAll(BYTE *d)
     if (g_online && g_onlineRules == MODE_COOP_NET && d && !IsBadReadPtr(d, sizeof g_modeBuf) && *(DWORD *)(d + 0x98) == MODE_COOP_NET) {
         if (d != g_modeBuf) { memcpy(g_modeBuf, d, sizeof g_modeBuf); d = g_modeBuf; }
         rules_apply(g_modeBuf + 0x9c, "anfitrion");   /* exp172 */
+        cheats_apply(g_modeBuf + 0x9c, "anfitrion");   /* exp175 */
     }
     oCopyAll(d);
 }
@@ -609,8 +639,10 @@ static void __cdecl hkSetMode(BYTE *d, void *blk)
         d = g_modeBuf2;
     }
     if (g_log && d && !IsBadReadPtr(d, 0x9c)) logf_("online: SetGameMode modo=%lu", *(DWORD *)(d + 0x98));
-    if (d && blk && !IsBadReadPtr(d, 0x9c) && !IsBadReadPtr(blk, 0x20) && *(DWORD *)(d + 0x98) == MODE_COOP_NET)
+    if (d && blk && !IsBadReadPtr(d, 0x9c) && !IsBadReadPtr(blk, 0x20) && *(DWORD *)(d + 0x98) == MODE_COOP_NET) {
         rules_log("recibidas del anfitrion", (const BYTE *)blk);   /* exp172 */
+        cheats_log("recibidos del anfitrion", (const BYTE *)blk);   /* exp175 */
+    }
     oSetMode(d, blk);
 }
 
@@ -1163,7 +1195,7 @@ static void *__fastcall hkBalaDtor(void *self, void *unused, int fl)
 static void bala_slot(DWORD at, DWORD expect, void *fn)
 {
     DWORD old;
-    if (IsBadReadPtr((void *)at, 4) || *(DWORD *)at != expect) { logf_("ERROR: camara de bala: vtabla inesperada en %08lx", at); return; }
+    if (IsBadReadPtr((void *)at, 4) || *(DWORD *)at != expect) { logf_("ERROR: vtabla inesperada en %08lx", at); return; }
     VirtualProtect((void *)at, 4, PAGE_READWRITE, &old);
     *(DWORD *)at = (DWORD)fn;
     VirtualProtect((void *)at, 4, old, &old);
@@ -1186,6 +1218,96 @@ static void bala_install(void)
     patch_call_to(0x524647, 0x60d220, (void *)bala_option);
     patch_call_to(0x524588, 0x60d650, (void *)bala_isnet);
     logf_("online: camara de bala %s (cuenta la del anfitrion)", g_bulletCam ? "ACTIVADA" : "desactivada");
+}
+
+/* exp175: trucos en el coop en red. Quien consulta cada uno:
+ * - Panzer: 0x51b687, el servidor al recibir un tiro de rifle con mira de cualquier jugador (crea la explosion).
+ * - Stealth: 0x5279d6, ruido que oyen los NPC (servidor); 0x516d09, "arma silenciosa"; 0x52a622, sonido del
+ *   disparo (en cada PC).
+ * - Reb00: 0x4f8860 arma el menu de pausa cada vez que se abre y en red se salta la pagina 0x58; las
+ *   casillas (jugador local +0x74) van al servidor con el mensaje 0x800d (0x562790) y alli 0x56c4b0 las pone en
+ *   el personaje (+0x238) solo si no es partida en red (0x56c4b3). */
+static int cheat_bits(void)
+{
+    BYTE v = *(BYTE *)0x7e33c1;
+    return coop_net_now() && (v & 0xf0) == 0xa0 ? v & 0xf : 0;
+}
+static char __cdecl cheat_panzer(void)
+{
+    if (cheat_bits() & CHEAT_PANZER) return 1;
+    return ((PFN_ISNET)0x60d8b0)();
+}
+static char __cdecl cheat_stealth(void)
+{
+    if (cheat_bits() & CHEAT_STEALTH) return 1;
+    return ((PFN_ISNET)0x60d990)();
+}
+static char __cdecl cheat_reb_isnet(void)
+{
+    if (cheat_bits() & CHEAT_REB00) return 0;
+    return ((PFN_ISNET)0x60d650)();
+}
+/* el servidor recibe las casillas de un jugador (vtabla del personaje 0x7197f8 +0x134) */
+static void __fastcall hkRebMsg(BYTE *ch, void *unused, DWORD bits)
+{
+    static struct { DWORD guid, bits; } seen[8];
+    int i, f = -1;
+    if (g_log && coop_net_now() && ch && !IsBadReadPtr(ch, 0x23c)) {
+        DWORD guid = *(DWORD *)(ch + 4 + *(int *)(*(BYTE **)(ch + 4) + 4) + 4);
+        for (i = 0; i < 8 && seen[i].guid != guid; i++) if (!seen[i].guid && f < 0) f = i;
+        if (i == 8 && f >= 0) { i = f; seen[i].guid = guid; seen[i].bits = 0; }
+        if (i < 8 && seen[i].bits != bits) {
+            seen[i].bits = bits;
+            logf_("trucos: jugador %lu -> dios %lu, silencio %lu, invisible %lu, municion %lu, proyectiles %lu%s", guid, bits & 1, bits >> 1 & 1,
+                  bits >> 2 & 1, bits >> 3 & 1, bits >> 4 & 1, cheat_bits() & CHEAT_REB00 ? "" : " (NO permitido: Reb00=0)");
+        }
+    }
+    ((void (__fastcall *)(BYTE *, void *, DWORD))0x56c4b0)(ch, unused, bits);
+}
+/* al reaparecer o cambiar de mision el servidor crea otro personaje sin trucos: mientras haya alguna casilla
+ * puesta se le repite el mensaje cada 2 s (0x56c4b0 solo vuelve a poner lo mismo) */
+static void reb_tick(void)
+{
+    static DWORD last;
+    BYTE *p;
+    if (GetTickCount() - last < 2000 || !(cheat_bits() & CHEAT_REB00)) return;
+    last = GetTickCount();
+    p = ((BYTE *(__cdecl *)(int))0x4a1660)(0);
+    if (!p || IsBadReadPtr(p, 0x78) || !(*(DWORD *)(p + 0x74) & 0x1f) || *(DWORD *)(p + 4) == 999) return;
+    ((void (__fastcall *)(void *, void *))0x562790)(p, NULL);
+}
+/* menu de pausa: 0x4f8bcf es donde se juntan los dos caminos, antes del ultimo boton (salir). En la campana,
+ * 0x4f8b91 anade justo antes el boton de la pagina 0x58 y vuelve a 0x4f8bcf; en red se hace pasar por ahi una vez */
+static DWORD g_rebDone __attribute__((used)), g_rebAdd __attribute__((used)) = 0x4f8b91;
+static DWORD g_rebBack __attribute__((used)) = 0x4f8bd6, g_rebFn __attribute__((used)) = 0x4d5ff0;
+__attribute__((used)) static int __cdecl reb_menu_want(void)
+{
+    int on = (cheat_bits() & CHEAT_REB00) != 0;
+    if (g_online) logf_("menu de pausa armado (modo %lu): pagina de trucos %s", *(DWORD *)ADDR_MODE_CURRENT, on ? "SI" : "no");
+    return on;
+}
+void hkRebMenu(void);
+__asm__(".text\n_hkRebMenu:\n"
+        "\tcmpl $0, _g_rebDone\n\tjne 1f\n"
+        "\tpushal\n\tcall _reb_menu_want\n\ttestl %eax, %eax\n\tpopal\n\tje 2f\n"
+        "\tmovl $1, _g_rebDone\n\tjmp *_g_rebAdd\n"
+        "1:\tmovl $0, _g_rebDone\n"
+        "2:\tpushl $0x47\n\tcall *_g_rebFn\n\tjmp *_g_rebBack\n");
+static void cheats_install(void)
+{
+    static const BYTE eM[] = {0x6a, 0x47, 0xe8, 0x1a, 0xd4, 0xfd, 0xff};
+    BYTE *m = (BYTE *)0x4f8bcf;
+    DWORD old;
+    patch_call_to(0x51b687, 0x60d8b0, (void *)cheat_panzer);
+    patch_call_to(0x516d09, 0x60d990, (void *)cheat_stealth);
+    patch_call_to(0x5279d6, 0x60d990, (void *)cheat_stealth);
+    patch_call_to(0x52a622, 0x60d990, (void *)cheat_stealth);
+    patch_call_to(0x56c4b3, 0x60d650, (void *)cheat_reb_isnet);
+    bala_slot(0x71992c, 0x56c4b0, (void *)hkRebMsg);
+    if (IsBadReadPtr(m, 7) || memcmp(m, eM, 7)) { logf_("ERROR: menu de pausa inesperado en 004f8bcf"); return; }
+    VirtualProtect(m, 7, PAGE_EXECUTE_READWRITE, &old);
+    m[0] = 0xe9; *(DWORD *)(m + 1) = (DWORD)hkRebMenu - (DWORD)(m + 5); m[5] = m[6] = 0x90;
+    VirtualProtect(m, 7, old, &old);
 }
 
 /* exp159 (diagnostico, Log=1): acciones del jugador (0x5e8972 -> 0x5e8130). Si lleva a alguien (+0x184 del
@@ -2232,6 +2354,7 @@ static void __fastcall hkLocalUpd(void *self, void *unused)
     int prev = g_curLocal;
     g_gameTid = GetCurrentThreadId();
     los_gc_tick();   /* exp174 */
+    reb_tick();   /* exp175 */
     if (g_suicideReq && InterlockedExchange(&g_suicideReq, 0)) {
         char ok = ((char (__cdecl *)(void))0x606ff0)();
         logf_("F11: suicidio pedido al servidor (%s)", ok ? "enviado" : "rechazado");
@@ -3968,6 +4091,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 patch_call_to(0x5f9f95, 0x632420, (void *)hkDropSpace1); /* exp162 */
                 patch_call_to(0x5556bd, 0x5543a0, (void *)hkMineProx); /* exp168 */
                 bala_install(); /* exp171 */
+                cheats_install(); /* exp175 */
                 patch_call_to(0x61777e, 0x617660, (void *)rules_round); /* exp172 */
                 patch_call_to(0x618f94, 0x617660, (void *)rules_round);
                 patch_call_to(0x61b57f, 0x617660, (void *)rules_round);
