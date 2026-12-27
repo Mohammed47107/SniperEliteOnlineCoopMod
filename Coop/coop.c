@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp172"
+#define COOP_VERSION "1.3-exp173"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1142,7 +1142,7 @@ static void __fastcall hkBalaUpd(BYTE *self, void *unused)
         logf_("camara de bala: empieza (%.0f m, bala %.1f s, trayectoria %ld)", *(float *)(self + 0xac), dur, *(long *)(self + 0x78));
     }
     if (!(dur >= 0.f && dur < 20.f)) dur = 20.f;
-    limit = started ? 1.5f + dur + 1.f + 3.f : 3.f;
+    limit = started ? dur + 1.f + 3.f : 3.f;
     if (g_bala.t > limit && !g_bala.closed) {
         g_bala.closed = 1;
         logf_("camara de bala: SEGURO, sigue abierta a los %.1f s (limite %.1f); se cierra aqui", g_bala.t, limit);
@@ -1173,6 +1173,12 @@ static void bala_install(void)
     /* primero el seguro del cliente; la puerta del servidor, al final */
     bala_slot(0x71c7ec, 0x580280, (void *)hkBalaUpd);
     bala_slot(0x71c7e0, 0x580a10, (void *)hkBalaDtor);
+    /* exp173: en red el reloj de la camara arranca en -1,5 s (servidor 0x582e4c, cliente 0x582d90) y solo da
+     * problemas: fundido negro y camara sin sitio (azul), y el servidor suelta el impacto en el acto, porque
+     * 0x5833c0 pide 0x582c70(distancia recorrida) y una distancia negativa significa "soltar todo": el enemigo
+     * moria antes de que saliera la bala. Arranca en 0, como en la campana, en los dos lados. */
+    patch_call_to(0x582e4c, 0x60d650, (void *)spawn_isnet);
+    patch_call_to(0x582d90, 0x60d650, (void *)spawn_isnet);
     patch_call_to(0x524578, 0x5ebe80, (void *)bala_score);
     patch_call_to(0x51b8a1, 0x583720, (void *)bala_create);
     patch_call_to(0x5245c2, 0x613000, (void *)bala_profile);
