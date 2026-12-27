@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp170"
+#define COOP_VERSION "1.3-exp171"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -59,6 +59,7 @@ static struct { DWORD dst; BYTE d[8]; DWORD t, at; int resent, p2; } g_intro;
 static int  g_msgSound;   /* [Online] SonidoAvisos */
 static char g_hostAddr[128];   /* [Online] IPHost: IP (o nombre) del anfitrion por Internet, sin VPN */
 static int  g_campMusic = 1;   /* [Online] MusicaCampana */
+static volatile int g_bulletCam = 1;   /* [Online] CamaraBala: solo cuenta la del anfitrion */
 static int  g_onlineRules = 4;
 /* [HUD] CamuflajeTextoY: altura del texto del % de camuflaje dentro de su recuadro (0x502d7f
  * multiplica la altura del recuadro por 0x7096dc = 0,67). Con arreglos de pantalla ancha el texto
@@ -248,6 +249,7 @@ static void write_default_ini(void)
         "TiempoReaparicion=50 ; tiempo hasta que reaparecen, en %% del tiempo del multijugador (100 = el original)\n"
         "MusicaCampana=1     ; 1 = musica dinamica de la campana (ambiente, combate, siguiente tema); 0 = como en el multijugador (solo el tema inicial)\n"
         "SonidoAvisos=0      ; 1 = los avisos de bajas y bonificaciones cambian la musica como en el multijugador (0 = mudos, como en la campana)\n"
+        "CamaraBala=1        ; 1 = camara de bala para todos a la vez (la partida se congela); 0 = nadie. Solo cuenta la del anfitrion; se puede cambiar jugando\n"
         "AvisosOcultos=      ; avisos que no se muestran (tipos en hex, p. ej. 58-62,68-7a: bonificaciones y bajas)\n"
         "IPHost=             ; solo el que se une por Internet sin VPN: IP publica del anfitrion (o nombre; :puerto si no es 3658).\n"
         "                    ; Su partida sale en la busqueda LAN. El anfitrion abre el puerto UDP 3658 en su router.\n"
@@ -318,6 +320,7 @@ static void load_config(void)
         msghide_parse(v);
         g_msgSound = GetPrivateProfileIntA("Online", "SonidoAvisos", 0, g_ini);
         g_campMusic = GetPrivateProfileIntA("Online", "MusicaCampana", 1, g_ini);
+        g_bulletCam = GetPrivateProfileIntA("Online", "CamaraBala", 1, g_ini) != 0;
         /* exp143: sin el comentario de la linea (GetPrivateProfileString lo deja en el valor) */
         ini_str("Online", "IPHost", "", g_hostAddr, sizeof g_hostAddr);
     }
@@ -998,6 +1001,106 @@ static void patch_call_to(DWORD at, DWORD expect, void *fn)
     VirtualProtect(p, 5, PAGE_EXECUTE_READWRITE, &old);
     *(DWORD *)(p + 1) = (DWORD)fn - (DWORD)(p + 5);
     VirtualProtect(p, 5, old, &old);
+}
+
+/* exp171: camara de bala en el coop en red. El juego ya la trae hecha para red (entidad de servidor 0x8038,
+ * mensaje 0x14 a todos los clientes, entidad de cliente 0x7d841c que pone el tiempo 0x768348 en 0), pero
+ * 0x524588 la corta con "es partida en red". Solo decide el servidor: el ajuste CamaraBala del anfitrion
+ * vale para todos. En red el juego no tiene el perfil del jugador (0x7e2e58 -> -1) y preguntaria por la
+ * opcion del menu: en el coop en red manda solo CamaraBala. Estudio completo: PENDIENTES-ONLINE.md, 7. */
+static int coop_net_now(void) { return g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET; }
+static char __cdecl bala_isnet(void)
+{
+    if (coop_net_now()) return !(g_bulletCam && *(BYTE *)0x804a14);
+    return ((PFN_ISNET)0x60d650)();
+}
+static BYTE g_balaProf[0x1000];   /* perfil de mentira: solo se lee +0xfbb (opcion de camara de bala) */
+static BYTE *__cdecl bala_profile(int slot)
+{
+    if (coop_net_now()) { g_balaProf[0xfbb] = 1; return g_balaProf; }
+    return ((BYTE *(__cdecl *)(int))0x613000)(slot);
+}
+static char __fastcall bala_option(void *self, void *unused)
+{
+    if (coop_net_now()) return 1;
+    return ((char (__fastcall *)(void *, void *))0x60d220)(self, unused);
+}
+/* 0x5ebe80: nota del tiro en el marcador del tirador (+0xc = GUID); "si" = tiro especial, con camara */
+static char __fastcall bala_score(void *self, void *unused, DWORD cause, DWORD target, DWORD a3, DWORD a4, DWORD a5, DWORD a6)
+{
+    char r = ((char (__fastcall *)(void *, void *, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD))0x5ebe80)
+             (self, unused, cause, target, a3, a4, a5, a6);
+    if (g_log && coop_net_now()) {
+        static int n;
+        if (n < 300) { n++; logf_("camara de bala: impacto de %lu en %lu (causa %lu): %s", *(DWORD *)((BYTE *)self + 0xc), target, cause & 0xff,
+                                  r ? "tiro especial" : "sin camara (no es tiro especial, no murio o esta a menos de 30 m)"); }
+    }
+    return r;
+}
+static void __cdecl bala_create(void *fire, DWORD shooter)
+{
+    ((void (__cdecl *)(void *, DWORD))0x583720)(fire, shooter);
+    if (g_log && coop_net_now()) logf_("camara de bala: el servidor la crea, tirador %lu", shooter);
+}
+/* lado del cliente (tambien en el anfitrion): vtabla 0x71c7e0, +0xc actualizar, +0 destruir. Seguro: el
+ * servidor avisa 1 s despues del impacto; si el aviso no llega, la partida quedaria congelada para siempre
+ * en ese PC. Pasado el plazo (tiempo real sumado por cuadros) se borra con su propio metodo +4. */
+static struct { void *self; float t; int logged, closed; } g_bala;
+typedef void (__fastcall *PFN_BALAUPD)(void *, void *);
+typedef void *(__fastcall *PFN_BALADTOR)(void *, void *, int);
+static void __fastcall hkBalaUpd(BYTE *self, void *unused)
+{
+    int started;
+    float dur, limit;
+    if (!coop_net_now()) { ((PFN_BALAUPD)0x580280)(self, unused); return; }
+    if (g_bala.self != self) { memset(&g_bala, 0, sizeof g_bala); g_bala.self = self; }
+    ((PFN_BALAUPD)0x580280)(self, unused);
+    g_bala.t += *(float *)0x76835c;
+    started = self[0xb8];
+    dur = started ? *(float *)(self + 0xb0) : 0.f;
+    if (started && !g_bala.logged) {
+        g_bala.logged = 1;
+        logf_("camara de bala: empieza (%.0f m, bala %.1f s, trayectoria %ld)", *(float *)(self + 0xac), dur, *(long *)(self + 0x78));
+    }
+    if (!(dur >= 0.f && dur < 20.f)) dur = 20.f;
+    limit = started ? 1.5f + dur + 1.f + 3.f : 3.f;
+    if (g_bala.t > limit && !g_bala.closed) {
+        g_bala.closed = 1;
+        logf_("camara de bala: SEGURO, sigue abierta a los %.1f s (limite %.1f); se cierra aqui", g_bala.t, limit);
+        ((PFN_BALAUPD)(*(DWORD **)self)[1])(self, NULL);
+    }
+}
+static void *__fastcall hkBalaDtor(void *self, void *unused, int fl)
+{
+    float t = g_bala.self == self ? g_bala.t : 0.f;
+    int mine = g_bala.self == self;
+    void *r = ((PFN_BALADTOR)0x580a10)(self, unused, fl);
+    if (mine) {
+        memset(&g_bala, 0, sizeof g_bala);
+        logf_("camara de bala: termina a los %.1f s, velocidad del tiempo %.2f", t, *(float *)0x768348);
+    }
+    return r;
+}
+static void bala_slot(DWORD at, DWORD expect, void *fn)
+{
+    DWORD old;
+    if (IsBadReadPtr((void *)at, 4) || *(DWORD *)at != expect) { logf_("ERROR: camara de bala: vtabla inesperada en %08lx", at); return; }
+    VirtualProtect((void *)at, 4, PAGE_READWRITE, &old);
+    *(DWORD *)at = (DWORD)fn;
+    VirtualProtect((void *)at, 4, old, &old);
+}
+static void bala_install(void)
+{
+    /* primero el seguro del cliente; la puerta del servidor, al final */
+    bala_slot(0x71c7ec, 0x580280, (void *)hkBalaUpd);
+    bala_slot(0x71c7e0, 0x580a10, (void *)hkBalaDtor);
+    patch_call_to(0x524578, 0x5ebe80, (void *)bala_score);
+    patch_call_to(0x51b8a1, 0x583720, (void *)bala_create);
+    patch_call_to(0x5245c2, 0x613000, (void *)bala_profile);
+    patch_call_to(0x52463b, 0x60d220, (void *)bala_option);
+    patch_call_to(0x524647, 0x60d220, (void *)bala_option);
+    patch_call_to(0x524588, 0x60d650, (void *)bala_isnet);
+    logf_("online: camara de bala %s (cuenta la del anfitrion)", g_bulletCam ? "ACTIVADA" : "desactivada");
 }
 
 /* exp159 (diagnostico, Log=1): acciones del jugador (0x5e8972 -> 0x5e8130). Si lleva a alguien (+0x184 del
@@ -3408,6 +3511,10 @@ static DWORD WINAPI key_thread(LPVOID p)
                 }
                 v = ini_float(g_hudSec, "CamuflajeTextoY", 0.67f);
                 lastHud = GetTickCount();
+                if (g_online) {   /* exp171: la camara de bala se puede cambiar con el juego abierto */
+                    int bc = GetPrivateProfileIntA("Online", "CamaraBala", 1, g_ini) != 0;
+                    if (bc != g_bulletCam) { g_bulletCam = bc; logf_("camara de bala: %s (cuenta la del anfitrion)", bc ? "ACTIVADA" : "desactivada"); }
+                }
                 if (v > -5.f && v < 5.f && v != g_camoTextY) { g_camoTextY = v; logf_("HUD: texto del camuflaje a %.2f", v); }
                 v = ini_float(g_hudSec, "CamuflajeTextoX", 1.4f);
                 if (v > -5.f && v < 5.f && v != g_camoTextX) { g_camoTextX = v; logf_("HUD: texto del camuflaje X a %.2f", v); }
@@ -3723,6 +3830,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                 patch_call_to(0x5e8972, 0x5e8130, (void *)hkActions); /* exp159 */
                 patch_call_to(0x5f9f95, 0x632420, (void *)hkDropSpace1); /* exp162 */
                 patch_call_to(0x5556bd, 0x5543a0, (void *)hkMineProx); /* exp168 */
+                bala_install(); /* exp171 */
                 if (g_log) { patch_call_to(0x526382, 0x523970, (void *)hkExplo1); patch_call_to(0x57b8b1, 0x523970, (void *)hkExplo2); } /* exp166 */
                 patch_call_to(0x5f9fef, 0x632420, (void *)hkDropSpace2);
                 {   /* exp160: soltar al herido aliado (director de herido del coop) */
