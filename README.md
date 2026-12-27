@@ -93,9 +93,21 @@ Postura=             ; 1 = la postura cambia la puntería
 Pulsaciones=         ; 1 = el pulso cambia la puntería
 VaciarPulmon=        ; segundos con la mira estable, de 1 a 99
 VisorInstantaneo=    ; 1 = sí, 0 = no
+FuegoAmigo=          ; 1 = los jugadores y los aliados se pueden herir entre sí (vacío = no)
 ```
 
 Si actualizas desde una versión anterior, tu `.ini` no tiene esta sección y todo sigue como estaba: añádela para usarla.
+
+### Trucos del juego
+
+Los trucos de la campaña también valen en el coop online. Los permite el **anfitrión** en su `.ini`, para todos los jugadores, y se pueden cambiar con el juego abierto. De fábrica vienen apagados:
+
+```ini
+[TrucosOnline]
+Reb00=0              ; 1 = página de trucos en el menú de pausa (modo dios, munición, silencio, invisible); cada jugador elige los suyos
+Panzer=0             ; 1 = balas explosivas en los rifles con mira
+Stealth=0            ; 1 = los enemigos no oyen los disparos de los rifles con mira
+```
 
 ### Por Internet sin VPN
 

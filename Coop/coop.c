@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp177"
+#define COOP_VERSION "1.3-exp178"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -266,6 +266,7 @@ static void write_default_ini(void)
         "Pulsaciones=        ; 1 = el pulso cambia la punteria, 0 = no\n"
         "VaciarPulmon=       ; segundos que se puede estabilizar la mira (de 1 a 99; el juego usa 25, 17 y 10)\n"
         "VisorInstantaneo=   ; 1 = si, 0 = no (no depende de la dificultad)\n"
+        "FuegoAmigo=         ; 1 = los jugadores y los aliados se pueden herir entre si, 0 = no (vacio = no). Se puede cambiar con el juego abierto\n"
         "\n[TrucosOnline]\n"
         "; Trucos del juego en el coop en red, para todos los jugadores a la vez. Solo cuentan los del anfitrion:\n"
         "; los demas los reciben solos. Se pueden cambiar con el juego abierto.\n"
@@ -546,9 +547,18 @@ static void rules_log(const char *when, const BYTE *o)
 {
     int d = *(const int *)(o + 4), ia = *(const int *)(o + 8);
     if (!g_log) return;
-    logf_("reglas (%s): dificultad %d %s, IA %d, granada %s, gravedad %d, viento %d, postura %d, pulsaciones %d, vaciar pulmon %d, visor instantaneo %d",
+    logf_("reglas (%s): dificultad %d %s, IA %d, granada %s, gravedad %d, viento %d, postura %d, pulsaciones %d, vaciar pulmon %d, visor instantaneo %d, fuego amigo %.0f %%",
           when, d, d >= 0 && d < 4 ? g_ruleName[d] : "?", ia, o[0xc] ? "realista 20 m" : "Hollywood 8 m",
-          o[0xe], o[0xf], o[0x10], o[0x11], *(const int *)(o + 0x14), o[0x12]);
+          o[0xe], o[0xf], o[0x10], o[0x11], *(const int *)(o + 0x14), o[0x12], *(const float *)(o + 0xe4) * 100.f);
+}
+/* exp178: fuego amigo. Es la opcion "Dano por fuego amigo" del multijugador: un numero de 0 a 1 en +0xe4 del bloque
+ * (0x60ea70), que multiplica el dano a los del mismo bando en 0x5251a8 (servidor). En el coop en red vale 0. */
+static volatile int g_ffIni = -1;   /* -1 = sin definir */
+static int ff_ini(void)
+{
+    char v[16];
+    ini_str(RULES_SEC, "FuegoAmigo", "", v, sizeof v);
+    return v[0] == '1' || v[0] == 's' || v[0] == 'S' ? 1 : v[0] == '0' || v[0] == 'n' || v[0] == 'N' ? 0 : -1;
 }
 static void rules_apply(BYTE *o, const char *when)   /* o = bloque de opciones del modo */
 {
@@ -567,6 +577,7 @@ static void rules_apply(BYTE *o, const char *when)   /* o = bloque de opciones d
     if ((v = rule_int("VaciarPulmon", 1, 99)) >= 0) *(int *)(o + 0x14) = v;
     for (i = 0; i < (int)(sizeof flag / sizeof flag[0]); i++)
         if ((v = rule_int(flag[i].key, 0, 1)) >= 0) o[flag[i].off] = (BYTE)v;
+    if ((v = g_ffIni = ff_ini()) >= 0) *(float *)(o + 0xe4) = (float)v;   /* exp178 */
     rules_log(when, o);
 }
 /* exp175: trucos del juego en el coop en red (Reb00, Panzer y Stealth). En la campana los da el nombre del
@@ -1298,14 +1309,25 @@ static void __fastcall hkSpawnProt(BYTE *ch, void *unused)
 static void cheats_tick(void)
 {
     static DWORD last;
-    int want;
+    static int ffLast = -2;
+    float *ffNow = (float *)(0x7e33b4 + 0xe4), *ffNext = (float *)(0x7e3960 + 0x9c + 0xe4), ff;
+    int want, ini = g_ffIni, cheats = 0, fire = 0;
     if (GetTickCount() - last < 250 || !coop_net_now() || !*(BYTE *)0x804a14 || !*(BYTE *)0x7e3311) return;
     last = GetTickCount();
     want = cheats_want();
-    if (want == cheat_bits()) return;
-    *(BYTE *)0x7e33c1 = *(BYTE *)(0x7e3960 + 0x9c + 0xd) = (BYTE)(want ? 0xa0 | want : 0);
+    if (want != cheat_bits()) {
+        *(BYTE *)0x7e33c1 = *(BYTE *)(0x7e3960 + 0x9c + 0xd) = (BYTE)(want ? 0xa0 | want : 0);
+        cheats = 1;
+    }
+    /* exp178: fuego amigo, si cambia en el ini o si la consulta del juego contesta otra cosa en el PC del anfitrion */
+    if (ini >= 0 && ffLast != -2 && ini != ffLast && *ffNow != (float)ini) { *ffNow = *ffNext = (float)ini; fire = 1; }
+    ffLast = ini;
+    ff = ((float (__cdecl *)(void))0x60ea70)();
+    if (ff >= 0.f && ff <= 1.f && ff != *ffNow) { *ffNow = *ffNext = ff; fire = 1; }
+    if (!cheats && !fire) return;
     ((char (__cdecl *)(int, int, int))0x613730)(8, 0x8032, 1);
-    cheats_log("cambio en vivo, enviado a todos", (const BYTE *)0x7e33b4);
+    if (cheats) cheats_log("cambio en vivo, enviado a todos", (const BYTE *)0x7e33b4);
+    if (fire) logf_("fuego amigo: %.0f %% (cambio en vivo, enviado a todos)", *ffNow * 100.f);
 }
 /* al reaparecer o cambiar de mision el servidor crea otro personaje sin trucos: mientras haya alguna casilla
  * puesta se le repite el mensaje cada 2 s (0x56c4b0 solo vuelve a poner lo mismo) */
@@ -3813,7 +3835,7 @@ static DWORD WINAPI key_thread(LPVOID p)
                 }
                 v = ini_float(g_hudSec, "CamuflajeTextoY", 0.67f);
                 lastHud = GetTickCount();
-                if (g_online) g_cheatIni = cheats_ini();   /* exp177 */
+                if (g_online) { g_cheatIni = cheats_ini(); g_ffIni = ff_ini(); }   /* exp177, exp178 */
                 if (g_online) {   /* exp171: la camara de bala se puede cambiar con el juego abierto */
                     int bc = GetPrivateProfileIntA("Online", "CamaraBala", 1, g_ini) != 0;
                     if (bc != g_bulletCam) { g_bulletCam = bc; logf_("camara de bala: %s (cuenta la del anfitrion)", bc ? "ACTIVADA" : "desactivada"); }
