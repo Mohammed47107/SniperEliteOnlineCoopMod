@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp173"
+#define COOP_VERSION "1.3-exp174"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -2178,11 +2178,60 @@ static void obj_dump(void)
     logf_("%s", buf);
 }
 
+/* exp174: huecos de impacto. Todo lo que una bala o una mirada puede tocar ocupa una casilla de 768 (0x8052f8,
+ * 12 bytes: +0 siguiente libre, +4 guid, +8 celdas; +0x2400 en uso, +0x2404 lista de libres). 0x61fb60 las
+ * reparte cada cuadro recorriendo la lista del cliente 0x75a4fc (componente +0x28 = su casilla), pero el juego
+ * no las devuelve al destruir algo (armas soltadas, objetos recogidos, soldados). Cuando se acaban, lo que
+ * aparece es intocable: dispara, pero nadie le acierta. Cada segundo se sueltan las que no son de nadie con
+ * 0x620290(casilla), que solo usa el numero; a quien no tenia, el juego se la da en el cuadro siguiente.
+ * Los impactos se calculan en el PC de quien dispara: hace falta en todos. */
+#define LOS_MAX 768
+static void los_gc_tick(void)
+{
+    static BYTE own[LOS_MAX];   /* 1 = tiene dueno, 2 = libre */
+    static DWORD last, lastFull;
+    static int logs;
+    BYTE *m = (BYTE *)0x8052f8, *f;
+    DWORD *list = (DWORD *)0x75a4fc, **bk, *node;
+    int used, nf = 0, n, b, i, seen = 0, freed = 0;
+    if (GetTickCount() - last < 1000 || !coop_net_now()) return;
+    last = GetTickCount();
+    bk = (DWORD **)list[0]; n = (int)list[1]; used = *(int *)(m + 0x2400);
+    if (!*(BYTE *)0x75e540 || used <= 0 || used > LOS_MAX || !bk || n <= 0 || n > 4096 || IsBadReadPtr(bk, n * 4)) return;
+    memset(own, 0, sizeof own);
+    for (f = *(BYTE **)(m + 0x2404); f; f = *(BYTE **)f) {
+        i = (int)(f - m);
+        if (f < m || i >= LOS_MAX * 12 || i % 12 || own[i / 12] || ++nf > LOS_MAX) return;   /* no es lo esperado: no tocar */
+        own[i / 12] = 2;
+    }
+    if (used + nf > LOS_MAX) return;
+    for (b = 0; b < n; b++)
+        for (node = bk[b]; node && !IsBadReadPtr(node, 12); node = (DWORD *)node[2]) {
+            BYTE *c = (BYTE *)node[0];
+            if (!c || IsBadReadPtr(c, 0x2c)) continue;
+            seen++;
+            i = *(int *)(c + 0x28);
+            if (i >= 0 && i < LOS_MAX && !own[i]) own[i] = 1;
+        }
+    if (!seen) return;
+    for (i = 0; i < used + nf; i++)
+        if (!own[i]) {
+            int k = i;
+            ((void (__fastcall *)(void *, void *, int *))0x620290)(m, NULL, &k);
+            freed++;
+        }
+    if (freed && logs < 200) { logs++; logf_("huecos de impacto: %d devueltos (habia %d en uso de %d, %d entidades)", freed, used, LOS_MAX, seen); }
+    if (*(int *)(m + 0x2400) >= LOS_MAX && GetTickCount() - lastFull > 30000) {
+        lastFull = GetTickCount();
+        logf_("AVISO: los %d huecos de impacto estan ocupados (%d entidades): lo nuevo no se podra tocar", LOS_MAX, seen);
+    }
+}
 static void __fastcall hkLocalUpd(void *self, void *unused)
 {
     obj_dump();
     int prev = g_curLocal;
     g_gameTid = GetCurrentThreadId();
+    los_gc_tick();   /* exp174 */
     if (g_suicideReq && InterlockedExchange(&g_suicideReq, 0)) {
         char ok = ((char (__cdecl *)(void))0x606ff0)();
         logf_("F11: suicidio pedido al servidor (%s)", ok ? "enviado" : "rechazado");
