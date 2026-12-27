@@ -22,7 +22,7 @@
 #include <math.h>
 #include <string.h>
 
-#define IA_VERSION "ia14"
+#define IA_VERSION "ia15"
 #define ADDR_MODE_CURRENT 0x7e33b0
 #define MODE_COOP_NET 4
 #define VT_SRV_PLAYER 0x7197f8
@@ -442,18 +442,42 @@ static char __fastcall hkV16c(BYTE *o, void *u) { TRK(o, 4); return oV16c(o, u);
  * (0x412380 -> bits de 0x768ae4). En red eso falla aunque el jugador este al lado. Con PensarSiempre, si
  * hay un jugador a menos de DistanciaPensar m, la respuesta es si. */
 static volatile LONG g_cZone, g_cZoneForced;
+static BYTE *g_curTank;   /* ia15: tanque que se esta actualizando (los soldados van en g_curNpc) */
+static volatile LONG g_cTankSee, g_cTankShell, g_cTankMg;
 static char __cdecl hkZoneVis(void *a)
 {
     char r = ((char (__cdecl *)(void *))0x412380)(a);
     InterlockedIncrement(&g_cZone);
-    if (!r && g_think && g_curNpc && is_coop_net()) {
+    if (!r && g_think && (g_curNpc || g_curTank) && is_coop_net()) {
         float p[3];
-        if (ent_pos(g_curNpc, p) && player_near(p, (float)g_thinkDist, NULL)) {
-            InterlockedIncrement(&g_cZoneForced);
+        if (ent_pos(g_curNpc ? g_curNpc : g_curTank, p) && player_near(p, (float)g_thinkDist, NULL)) {
+            InterlockedIncrement(g_curNpc ? &g_cZoneForced : &g_cTankSee);
             r = 1;
         }
     }
     return r;
+}
+/* ia15, ARREGLO TANQUES: el tanque elige blanco (0x55b020 -> 0x55adf0 -> 0x55a410) con el mismo cerebro y la
+ * misma vista que un soldado (0x5a8df0 -> 0x5b4460 -> 0x5b5bd0), y la vista vuelve a preguntar por la zona en
+ * 0x5b5c0f. Esa pregunta solo se forzaba para los soldados: el tanque se movia, pero no veia a nadie. */
+static int __fastcall hkTankAim(BYTE *t, void *u, int a)
+{
+    int r;
+    g_curTank = t;
+    r = ((int (__fastcall *)(BYTE *, void *, int))0x55b020)(t, u, a);
+    g_curTank = NULL;
+    return r;
+}
+/* disparos: 0x515470(ranura) sobre el juego de armas del tanque (0 = canon, 1 = ametralladora) */
+static void __fastcall hkTankFire(DWORD *arr, void *u, int slot)
+{
+    static volatile LONG n;
+    ((void (__fastcall *)(DWORD *, void *, int))0x515470)(arr, u, slot);
+    InterlockedIncrement(slot ? &g_cTankMg : &g_cTankShell);
+    if (g_log && !slot && is_coop_net() && InterlockedIncrement(&n) <= 200) {
+        BYTE *g = (BYTE *)arr[0];
+        logf_("tanque: CANONAZO a %lu", g && !IsBadReadPtr(g, 0xec) ? *(DWORD *)(g + 0xb8) : 0);
+    }
 }
 /* ia11: actualizacion de los TANQUES (Snipe_ServerEntity_Tank, codigo 0x558xxx-0x55bxxx): en 0x55b1b6 solo
  * actuan si 0x558fb0 da si (zona vista desde una camara o +0x189 a 0). Aqui ecx es el tanque. */
@@ -593,6 +617,42 @@ static void snap_players(void)
 }
 
 static int g_dumps;
+/* ia15 (diagnostico): estado de cada tanque. +0x1bc asientos (+0x14 ocupantes, +0x34 estado: 3 = sentado; el
+ * canon exige uno, 0x558f20), +0x1c4 armas (+0xb8 blanco), +0x178 director -> +0x2ec cerebro (candidatos vistos en
+ * +0xfc y recordados en +0x2ac, 6 de 0x24 bytes: +0 id, +0x20 bit 0 valido) */
+static void tank_cb(BYTE *o, DWORD key, void *ctx)
+{
+    char seat[160], gun[160], cand[200];
+    float p[3], d = -1.f;
+    BYTE *st, *dir, *br;
+    DWORD *arr;
+    int i, l;
+    (void)key; (void)ctx;
+    if (*(DWORD *)o != 0x7174b0 || !ent_pos(o, p)) return;
+    player_near(p, 1e9f, &d);
+    seat[0] = gun[0] = cand[0] = 0;
+    st = *(BYTE **)(o + 0x1bc);
+    if (st && !IsBadReadPtr(st, 0x74))
+        for (i = l = 0; i < 8; i++)
+            if (((DWORD *)(st + 0x14))[i] != 999 && l < 130)
+                l += snprintf(seat + l, sizeof seat - l, " %lu=%ld", ((DWORD *)(st + 0x14))[i], ((long *)(st + 0x34))[i]);
+    arr = *(DWORD **)(o + 0x1c4);
+    if (arr && !IsBadReadPtr(arr, 8))
+        for (i = l = 0; i < 2; i++) {
+            BYTE *g = (BYTE *)arr[i];
+            if (g && !IsBadReadPtr(g, 0xec))
+                l += snprintf(gun + l, sizeof gun - l, " | %s blanco %lu giro %.2f alto %.2f", i ? "MG" : "canon", *(DWORD *)(g + 0xb8), *(float *)(g + 0xe4), *(float *)(g + 0xe8));
+        }
+    dir = *(BYTE **)(o + 0x178);
+    br = dir && !IsBadReadPtr(dir, 0x32c) ? *(BYTE **)(dir + 0x2ec) : NULL;
+    if (br && !IsBadReadPtr(br, 0x470))
+        for (i = l = 0; i < 12; i++) {
+            BYTE *c = br + (i < 6 ? 0xfc : 0x2ac) + (i % 6) * 0x24;
+            if ((c[0x20] & 1) && l < 170) l += snprintf(cand + l, sizeof cand - l, " %s%lu", i < 6 ? "ve:" : "sabe:", *(DWORD *)c);
+        }
+    logf_("tanque %lu a %.0f m (%.0f, %.0f, %.0f): actua %d, permiso %d/%ld, flags %02x, 1cc %d 1cd %d | asientos%s%s | candidatos%s", ent_guid(o), d, p[0], p[1], p[2],
+          o[0x164], o[0x189], *(long *)(o + 0x1e0), o[0x1c1], o[0x1cc], o[0x1cd], seat[0] ? seat : " vacios", gun, cand[0] ? cand : " ninguno");
+}
 static void dump(void)
 {
     static const DWORD lists[] = {0x75a340, 0x75a378, 0x75a390, 0x75a35c, 0x75a354};
@@ -652,6 +712,9 @@ static void dump(void)
     g_cV12c = g_cV12cYes = g_cV134 = g_cV134Yes = g_cBrAct = g_cBrActYes = 0;
     logf_("arreglos: muertes por la rama de campana %ld (total) | tanques forzados %ld | zona sin camara %ld (forzadas a pensar %ld) | rayos repetidos al pecho %ld (ahora lo tocan %ld) | NPC despertados %ld (total)",
           g_cDeathCamp, g_cAnimForced, g_cZone, g_cZoneForced, g_cRayRetry, g_cRayFixed, g_cWoken);
+    if (g_cAnimForced || g_cTankSee || g_cTankShell || g_cTankMg)
+        logf_("tanques: vista forzada %ld | canonazos %ld | rafagas de MG %ld", g_cTankSee, g_cTankShell, g_cTankMg);
+    g_cTankSee = g_cTankShell = g_cTankMg = 0;
     g_cZone = g_cZoneForced = g_cAnimForced = 0;
     g_cRayRetry = g_cRayFixed = 0;
     g_cRay = g_cRayHit = g_cRayNone = 0;
@@ -660,6 +723,7 @@ static void dump(void)
     g_cVision = g_cHostile = g_cHostileYes = g_cHostileT1 = g_cHostileT1Yes = g_cFlag = g_cFlagYes = g_cGuid = g_cGuid1000 = 0;
     for (i = 0; i < 8; i++) g_guidSeen[i] = 0;
     if (++g_dumps % 5) return;
+    list_each(0x75a388, tank_cb, NULL);
     memset(&st, 0, sizeof st);
     list_each(0x75a35c, npc_cb, &st);
     {
@@ -714,6 +778,9 @@ static DWORD WINAPI worker(LPVOID unused)
              * reducido que no mira a los personajes. Va dentro de la actualizacion del NPC, asi que g_curNpc vale. */
             patch_call_to(0x5b5c0f, 0x412380, (void *)hkZoneVis);
             patch_call_to(0x55b1b6, 0x558fb0, (void *)hkAnimVis);
+            patch_call_to(0x55b1ea, 0x55b020, (void *)hkTankAim);    /* ia15 */
+            patch_call_to(0x55ad52, 0x515470, (void *)hkTankFire);
+            patch_call_to(0x55a6af, 0x515470, (void *)hkTankFire);
             patch_call_to(0x54df13, 0x5e1a50, (void *)hkDeathAnim);
             patch_call_to(0x5342ab, 0x60d650, (void *)hkDeathIsNet);
             {
