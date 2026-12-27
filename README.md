@@ -5,7 +5,7 @@
 >
 > **The mod does nothing without Ultimate ASI Loader.** Get the 32-bit (x86) version [here](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases) and copy its `dinput8.dll` next to `SniperElite.exe`.
 
-> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero todavía hay errores conocidos. Lo nuevo de la alpha 16 **aún no se ha probado con otras personas**, solo con el anfitrión. La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
+> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero todavía hay errores conocidos. Lo nuevo de las alphas 16 y 17 **solo se ha probado con el anfitrión**; con otras personas debería funcionar, pero está por experimentarse. La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
 Mod que permite jugar la **campaña de Sniper Elite en coop por red**, al estilo "Seamless Coop": cada jugador en su PC y a pantalla completa, como en un jugador.
 
@@ -24,7 +24,8 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Reanimar al compañero.
 - **Coop-IA** (plugin aparte `SniperElite.CoopIA.asi`): los NPC de la misión ven, atacan y mueren como en la campaña, y los bandos enemigos se atacan entre ellos. Los tanques también ven, apuntan y disparan la ametralladora y el cañón.
 - **Cámara de bala** para todos a la vez: la partida se congela mientras se ve, como en la campaña. Se activa o desactiva para todos desde el `.ini` del anfitrión.
-- **Reglas de la partida** como en el menú Dificultad de la campaña (IA, gravedad, viento, postura, pulsaciones, vaciar pulmón...), configurables en el `.ini` del anfitrión.
+- **Reglas de la partida** como en el menú Dificultad de la campaña (IA, gravedad, viento, postura, pulsaciones, vaciar pulmón...), configurables en el `.ini` del anfitrión. También el **fuego amigo**, que de fábrica está apagado.
+- **Trucos de la campaña** en online (opcional, apagados de fábrica): Reb00, Panzer y Stealth, permitidos por el anfitrión. Ver [Trucos del juego](#trucos-del-juego).
 - Plantar TNT, bombas de tiempo y trampas de cable.
 - NPC, cinemáticas y bombas de tiempo de la misión. Se pueden completar enteras Karlshorst, Supply Raid y Nordsig HW Plant.
 - Contador de puntos coop.

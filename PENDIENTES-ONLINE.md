@@ -2,11 +2,11 @@
 
 Lista de trabajo del coop en red (cada jugador en su PC). Se anotan los errores según aparecen en las pruebas y se priorizan después, uno por uno.
 
-Última prueba: **v1.3-exp174** con el plugin de IA **ia15** (2026-12-27), que es la versión de la **alpha 16**. Todo lo nuevo de la alpha 16 (cámara de bala, reglas de dificultad, tanques, enemigos intocables) se ha probado **solo con el anfitrión**: falta una partida con dos o más jugadores.
+Última prueba: **v1.3-exp178** con el plugin de IA **ia15** (2026-12-27), que es la versión de la **alpha 17**. Todo lo nuevo de las alphas 16 y 17 (cámara de bala, reglas de dificultad, tanques, enemigos intocables, trucos y fuego amigo) se ha probado **solo con el anfitrión**: falta una partida con dos o más jugadores.
 
 ## Criterios para pasar a beta
 
-Estado actual (v1.3 alpha 16, exp174): **alpha jugable (experimental)**. Pasa a beta cuando se cumpla todo esto:
+Estado actual (v1.3 alpha 17, exp178): **alpha jugable (experimental)**. Pasa a beta cuando se cumpla todo esto:
 
 1. **Campaña completa:** todas las misiones se pueden terminar en coop de principio a fin. Confirmadas hasta ahora: Karlshorst, Supply Raid y Nordsig HW Plant.
 2. **Nada que obligue a reiniciar o deje trabado:** IA que no reacciona o no se ve (8, Supply Raid), objetivos o eventos que no se activan (13, tanques de Karlshorst; 12, cargar al herido y plantar TNT; 36), desconexiones (33), congelados (24) y crashes.
@@ -51,7 +51,7 @@ Lo demás (animaciones, HUD, detalles de música, cámara de bala...) es pulido:
     - *Registro (Log=1):* `trucos (anfitrion)`, `trucos (recibidos del anfitrion)`, `menu de pausa armado…` y `trucos: jugador 1000 -> dios 1…`.
     - *En vivo (exp177):* cada 0,25 s el anfitrión compara lo que quiere (ini, releído cada 0,5 s, y lo que contesten 0x60d8b0 y 0x60d990 en su PC) con lo que hay en las reglas; si cambió, lo apunta en las reglas en uso y en las pendientes (0x7e3960) y las reenvía a todos con 0x613730(8, 0x8032, 1), el mensaje que ya usa el juego en cada ronda. Si se apaga Reb00, el servidor quita las casillas a todos.
     - *Qué nota un jugador que no es el anfitrión:* Panzer, sus tiros explotan y ve las explosiones de todos; Stealth, los disparos le suenan con silenciador y los NPC no oyen los suyos; Reb00, tiene su propia página de trucos en la pausa.
-    - *Por probar:* que sigan al pasar de misión; y con el jugador 2: que le salga la página, que le funcionen sus casillas y que sus disparos también exploten o sean silenciosos.
+    - *Por probar:* cambiarlos editando el ini con la partida en marcha; que sigan al pasar de misión; y con el jugador 2: que le salga la página, que le funcionen sus casillas y que sus disparos también exploten o sean silenciosos.
 
 ## Errores conocidos (sin prioridad todavía)
 
