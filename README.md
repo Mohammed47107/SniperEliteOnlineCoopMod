@@ -5,7 +5,7 @@
 >
 > **The mod does nothing without Ultimate ASI Loader.** Get the 32-bit (x86) version [here](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases) and copy its `dinput8.dll` next to `SniperElite.exe`.
 
-> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero todavía hay errores conocidos. La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
+> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero todavía hay errores conocidos. Lo nuevo de la alpha 16 **aún no se ha probado con otras personas**, solo con el anfitrión. La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
 Mod que permite jugar la **campaña de Sniper Elite en coop por red**, al estilo "Seamless Coop": cada jugador en su PC y a pantalla completa, como en un jugador.
 
@@ -22,7 +22,9 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - El equipo se conserva entre misiones de la misma operación, como en la campaña. Al fallar, se reinicia con el equipo con el que se empezó. Al reaparecer tras morir se vuelve con lo que se llevaba.
 - Sin la pantalla "Objectives / Click Ready": el Ready se manda solo y al empezar cada nivel se reaparece sin hacer clic (el aviso de reaparecer todavía se ve unos segundos).
 - Reanimar al compañero.
-- Los NPC ven, atacan y mueren como en la campaña (plugin aparte `SniperElite.CoopIA.asi`), y los bandos enemigos se atacan entre ellos.
+- **Coop-IA** (plugin aparte `SniperElite.CoopIA.asi`): los NPC de la misión ven, atacan y mueren como en la campaña, y los bandos enemigos se atacan entre ellos. Los tanques también ven, apuntan y disparan la ametralladora y el cañón.
+- **Cámara de bala** para todos a la vez: la partida se congela mientras se ve, como en la campaña. Se activa o desactiva para todos desde el `.ini` del anfitrión.
+- **Reglas de la partida** como en el menú Dificultad de la campaña (IA, gravedad, viento, postura, pulsaciones, vaciar pulmón...), configurables en el `.ini` del anfitrión.
 - Plantar TNT, bombas de tiempo y trampas de cable.
 - NPC, cinemáticas y bombas de tiempo de la misión. Se pueden completar enteras Karlshorst, Supply Raid y Nordsig HW Plant.
 - Contador de puntos coop.
@@ -68,11 +70,32 @@ Errores conocidos: [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
    TiempoReaparicion=50 ; cuánto tardan, en % del tiempo del multijugador (100 = original)
    MusicaCampana=1      ; música dinámica de la campaña (0 = como en el multijugador)
    SonidoAvisos=0       ; 1 = los avisos de bajas suenan y cortan la música, como en el multijugador
+   CamaraBala=1         ; cámara de bala para todos (0 = para nadie). Solo cuenta la del anfitrión
    ```
    Los códigos van de `level01a` (Karlshorst, la primera misión) a `level08d`. Con `Log=1`, el registro lista todas las misiones en el orden de la campaña.
 2. El anfitrión crea una partida **Deathmatch** (LAN; también por Internet con `IPHost` o una VPN). El plugin la convierte en "Coop Networked Game" con la misión elegida.
 3. El otro jugador busca la partida en LAN y se une.
 4. Los dos pulsan Ready.
+
+### Reglas de la partida
+
+En `SniperElite.Coop.ini` del **anfitrión**; los demás las reciben solos:
+
+```ini
+[ReglasOnline]
+Dificultad=2         ; 0 = Novato, 1 = Tirador, 2 = Francotirador, 3 = Sniper Elite, -1 = no tocar nada
+; Opcionales: vacío = lo que traiga esa dificultad
+DificultadIA=        ; 0 a 3
+RadioGranada=        ; 0 = 8 m, 1 = 20 m
+Gravedad=            ; 1 = la bala cae con la distancia
+Viento=              ; 1 = el viento desvía la bala
+Postura=             ; 1 = la postura cambia la puntería
+Pulsaciones=         ; 1 = el pulso cambia la puntería
+VaciarPulmon=        ; segundos con la mira estable, de 1 a 99
+VisorInstantaneo=    ; 1 = sí, 0 = no
+```
+
+Si actualizas desde una versión anterior, tu `.ini` no tiene esta sección y todo sigue como estaba: añádela para usarla.
 
 ### Por Internet sin VPN
 
