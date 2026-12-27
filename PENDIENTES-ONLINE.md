@@ -42,13 +42,14 @@ Lo demás (animaciones, HUD, detalles de música, cámara de bala...) es pulido:
 
 ## Prioridad máxima
 
-46. **Trucos del juego en coop online: Reb00, Stealth y Panzer** (usuario, 2026-12-27). **exp175: hecho, SIN PROBAR.** Sección `[TrucosOnline]` del ini del anfitrión (`Reb00`, `Panzer`, `Stealth`; todo a 0 de fábrica). Vale para todos los jugadores, se lee al crear la partida y al empezar cada misión, y todos necesitan la exp175.
+46. **Trucos del juego en coop online: Reb00, Stealth y Panzer** (usuario, 2026-12-27). **exp175: hecho y probado por el usuario como anfitrión:** funciona todo menos el modo dios, **corregido en la exp176 (SIN PROBAR).** Sección `[TrucosOnline]` del ini del anfitrión (`Reb00`, `Panzer`, `Stealth`; todo a 0 de fábrica). Vale para todos los jugadores, se lee al crear la partida y al empezar cada misión, y todos necesitan la exp176.
     - *Cómo llega a los demás:* en el byte +9 de la estructura de dificultad (0x7e33c1), que el juego manda con las reglas y no lee. Lleva la marca 0xa0 + bits (1 Panzer, 2 Stealth, 8 Reb00) para no confundirlo con el valor de los presets.
     - *Panzer (balas explosivas):* solo lo consulta el servidor (0x51b687, 0x60d8b0) al recibir un tiro de rifle con mira de cualquier jugador; crea la explosión con 0x526360.
     - *Stealth (balas silenciosas):* el servidor no pasa el ruido a los NPC (0x5279d6), "arma silenciosa" (0x516d09) y el sonido del disparo en cada PC (0x52a622, sonido 0xfa6). Las tres usan 0x60d990.
     - *Reb00:* el menú de pausa (0x4f8860, se arma cada vez que se abre) se salta en red la página de trucos (0x58); ahora se añade antes del botón de salir (0x4f8bcf → 0x4f8b91). Cada jugador marca sus casillas (jugador local +0x74: 0 dios, 1 silencio, 2 invisible, 3 munición, 4 proyectiles), que van al servidor con el mensaje 0x800d, por el mismo camino que los disparos. Allí 0x56c4b0 las rechazaba en red (0x56c4b3). Al reaparecer el personaje es otro: mientras haya casillas marcadas se repite el mensaje cada 2 s.
+    - *Modo dios (exp176):* 0x56c4b0 quita la marca "se le puede dañar" (bit 0 de +0xc del personaje), pero en red 0x56d7f0, la protección al aparecer (contador +0x260), la volvía a poner en cada cuadro al acabar el contador. Ahora se quita otra vez después de esa función (llamada en 0x56ecb0) a quien tenga el modo dios.
     - *Registro (Log=1):* `trucos (anfitrion)`, `trucos (recibidos del anfitrion)`, `menu de pausa armado…` y `trucos: jugador 1000 -> dios 1…`.
-    - *Por probar:* cada truco como anfitrión; que sigan tras morir y al pasar de misión; y con el jugador 2: que le salga la página, que le funcionen sus casillas y que sus disparos también exploten o sean silenciosos.
+    - *Por probar:* el modo dios; que sigan tras morir y al pasar de misión; y con el jugador 2: que le salga la página, que le funcionen sus casillas y que sus disparos también exploten o sean silenciosos.
 
 ## Errores conocidos (sin prioridad todavía)
 

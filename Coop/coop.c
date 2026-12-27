@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp175"
+#define COOP_VERSION "1.3-exp176"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -1264,6 +1264,15 @@ static void __fastcall hkRebMsg(BYTE *ch, void *unused, DWORD bits)
     }
     ((void (__fastcall *)(BYTE *, void *, DWORD))0x56c4b0)(ch, unused, bits);
 }
+/* exp176: modo dios. 0x56c4b0 quita al personaje la marca "se le puede danar" (bit 0 de +0xc), pero en red
+ * 0x56d7f0 (proteccion al aparecer, contador +0x260; llamada en 0x56ecb0) la vuelve a poner en cada cuadro en
+ * cuanto acaba el contador. Despues de el se quita otra vez a quien tenga puesto el modo dios. */
+static void __fastcall hkSpawnProt(BYTE *ch, void *unused)
+{
+    ((void (__fastcall *)(BYTE *, void *))0x56d7f0)(ch, unused);
+    if ((cheat_bits() & CHEAT_REB00) && (*(DWORD *)(ch + 0x238) & 1))
+        *(DWORD *)(ch + *(int *)(*(BYTE **)(ch + 4) + 8) + 0xc) &= ~1u;
+}
 /* al reaparecer o cambiar de mision el servidor crea otro personaje sin trucos: mientras haya alguna casilla
  * puesta se le repite el mensaje cada 2 s (0x56c4b0 solo vuelve a poner lo mismo) */
 static void reb_tick(void)
@@ -1304,6 +1313,7 @@ static void cheats_install(void)
     patch_call_to(0x52a622, 0x60d990, (void *)cheat_stealth);
     patch_call_to(0x56c4b3, 0x60d650, (void *)cheat_reb_isnet);
     bala_slot(0x71992c, 0x56c4b0, (void *)hkRebMsg);
+    patch_call_to(0x56ecb0, 0x56d7f0, (void *)hkSpawnProt);   /* exp176 */
     if (IsBadReadPtr(m, 7) || memcmp(m, eM, 7)) { logf_("ERROR: menu de pausa inesperado en 004f8bcf"); return; }
     VirtualProtect(m, 7, PAGE_EXECUTE_READWRITE, &old);
     m[0] = 0xe9; *(DWORD *)(m + 1) = (DWORD)hkRebMenu - (DWORD)(m + 5); m[5] = m[6] = 0x90;
