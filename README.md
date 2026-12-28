@@ -5,7 +5,7 @@
 >
 > **The mod does nothing without Ultimate ASI Loader.** Get the 32-bit (x86) version [here](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases) and copy its `dinput8.dll` next to `SniperElite.exe`.
 
-> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero todavía hay errores conocidos. Lo nuevo de las alphas 16 y 17 **solo se ha probado con el anfitrión**; con otras personas debería funcionar, pero está por experimentarse. La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
+> **Estado: ALPHA.** Se puede jugar la campaña en coop, pero todavía hay errores conocidos. Lo nuevo de las alphas 16, 17 y 18 **solo se ha probado con el anfitrión**; con otras personas debería funcionar, pero está por experimentarse. La lista completa y actualizada está en [PENDIENTES-ONLINE.md](PENDIENTES-ONLINE.md).
 
 Mod que permite jugar la **campaña de Sniper Elite en coop por red**, al estilo "Seamless Coop": cada jugador en su PC y a pantalla completa, como en un jugador.
 
@@ -19,7 +19,7 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - Por Internet sin VPN: el anfitrión abre el puerto UDP 3658 y el que se une pone su IP en `IPHost` (probado entre dos casas).
 - Los jugadores aparecen y reaparecen en los puntos de inicio de la misión, como en la campaña.
 - Equipo inicial de la campaña según la misión (G43 → SVT → Nagant), con munición, pistola, granadas, botiquines y binoculares.
-- El equipo se conserva entre misiones de la misma operación, como en la campaña. Al fallar, se reinicia con el equipo con el que se empezó. Al reaparecer tras morir se vuelve con lo que se llevaba.
+- El equipo se conserva entre misiones de la misma operación, como en la campaña. Al fallar, se reinicia con el equipo con el que se empezó. Al reaparecer tras morir se vuelve con lo que se llevaba. Si ya se trae equipo, no se suma el inicial.
 - Sin la pantalla "Objectives / Click Ready": el Ready se manda solo y al empezar cada nivel se reaparece sin hacer clic (el aviso de reaparecer todavía se ve unos segundos).
 - Reanimar al compañero.
 - **Coop-IA** (plugin aparte `SniperElite.CoopIA.asi`): los NPC de la misión ven, atacan y mueren como en la campaña, y los bandos enemigos se atacan entre ellos. Los tanques también ven, apuntan y disparan la ametralladora y el cañón.
@@ -27,7 +27,8 @@ No contiene ni distribuye archivos del juego: todo es código propio.
 - **Reglas de la partida** como en el menú Dificultad de la campaña (IA, gravedad, viento, postura, pulsaciones, vaciar pulmón...), configurables en el `.ini` del anfitrión. También el **fuego amigo**, que de fábrica está apagado.
 - **Trucos de la campaña** en online (opcional, apagados de fábrica): Reb00, Panzer y Stealth, permitidos por el anfitrión. Ver [Trucos del juego](#trucos-del-juego).
 - Plantar TNT, bombas de tiempo y trampas de cable.
-- NPC, cinemáticas y bombas de tiempo de la misión. Se pueden completar enteras Karlshorst, Supply Raid y Nordsig HW Plant.
+- NPC, cinemáticas y bombas de tiempo de la misión. Se pueden completar enteras Karlshorst, Supply Raid, la estación de U-Bahn y Nordsig HW Plant.
+- En Evitar los refuerzos (`level04b`) ya se puede llegar a los tanques para ponerles la TNT: se quitó la pared invisible que cortaba el paso.
 - Contador de puntos coop.
 - Fin de misión: si se falla, se reinicia la misión para todos; si se cumple, todos pasan a la siguiente misión de la campaña (todavía sin pantalla de resumen).
 - Sin muros invisibles del coop: cada jugador puede recorrer el mapa por su cuenta.
