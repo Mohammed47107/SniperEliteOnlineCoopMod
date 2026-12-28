@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp179"
+#define COOP_VERSION "1.3-exp180"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -837,8 +837,10 @@ static void carry_mission_end(int ok, long cur, long next)
     logf_("equipo: mision %ld -> %ld, %s", cur, next, g_carry.state ? "se conserva el equipo" : "equipo de la mision");
 }
 /* en cada carga de nivel */
+static BYTE *volatile g_wpCarN, *volatile g_wpBodyN;   /* ver F8 */
 static void carry_level_load(void)
 {
+    g_wpCarN = g_wpBodyN = NULL;   /* exp180: si no, F8 vigilaba a quien cargo un cuerpo en la mision anterior */
     memset(g_carryWait, 0, sizeof g_carryWait);
     memset(g_respInv, 0, sizeof g_respInv);
     g_lvlStartOk = 0;
@@ -1130,6 +1132,53 @@ static char __cdecl spawn_isnet(void)
 {
     if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) return 0;
     return ((PFN_ISNET)0x60d650)();
+}
+/* exp180: pared invisible de level04b (Evitar los refuerzos). No es un muro del coop ni un objeto: son 3 poligonos de
+ * la malla fija del nivel, una V de norte a sur que sale de (-129.3, -82.6), y dejan los tanques al otro lado; en
+ * PC no hay otra forma de destruirlos (en PS2 ahi salia un panzerschreck).
+ * Malla del nivel: 0x768a94 -> 0x768aa0 piezas de 0x28 bytes (+0 malla, +0x1c desplazamiento XYZ). Malla (vtabla
+ * 0x6ed76c): +0x24 vertices, +0x28 XYZ, +0x2c poligonos, +0x30 4 indices WORD cada uno (0xffff = triangulo), +0x34 una
+ * WORD de marcas por poligono. 0x62dc30 junta los poligonos con los que se choca: marca 0x200 = solo frena a
+ * los jugadores (los NPC llevan 0x1000 en su nodo y la cruzan); marca 0x20 = nadie choca. Se pone la 0x20 solo a los
+ * de marca 0x200 que caen enteros en esa zona. Lo hace cada PC en su copia del nivel, solo en el coop en red. */
+static void wall04b_tick(void)
+{
+    static DWORD last;
+    const char *nm = mission_name(*(long *)0x757530);
+    BYTE *e;
+    DWORD ne, i, k;
+    int done = 0;
+    if (GetTickCount() - last < 2000) return;
+    last = GetTickCount();
+    if (!nm || _strnicmp(nm, "level04b", 8)) return;
+    e = *(BYTE **)0x768a94; ne = *(DWORD *)0x768aa0;
+    if (!e || !ne || ne > 4096 || IsBadReadPtr(e, ne * 0x28)) return;
+    for (i = 0; i < ne; i++, e += 0x28) {
+        BYTE *m = *(BYTE **)e;
+        float *off = (float *)(e + 0x1c), *v;
+        DWORD nv, np;
+        WORD *ix, *fl;
+        if (!m || IsBadReadPtr(m, 0x38) || *(DWORD *)m != 0x6ed76c) continue;
+        nv = *(DWORD *)(m + 0x24); v = *(float **)(m + 0x28); np = *(DWORD *)(m + 0x2c);
+        ix = *(WORD **)(m + 0x30); fl = *(WORD **)(m + 0x34);
+        if (!v || !ix || !fl || nv > 0xffff || np > 0xffff || IsBadReadPtr(v, nv * 12) || IsBadReadPtr(ix, np * 8) || IsBadWritePtr(fl, np * 2)) continue;
+        for (k = 0; k < np; k++) {
+            int j, in = 1;
+            if ((fl[k] & 0x220) != 0x200) continue;
+            for (j = 0; j < 4 && in; j++) {
+                float x, z;
+                WORD q = ix[k * 4 + j];
+                if (q == 0xffff) continue;
+                if (q >= nv) { in = 0; break; }
+                x = v[q * 3] + off[0]; z = v[q * 3 + 2] + off[2];
+                in = x > -141.f && x < -128.f && z > -84.f && z < -55.f;
+            }
+            if (!in) continue;
+            fl[k] |= 0x20;
+            done++;
+        }
+    }
+    if (done) logf_("level04b: pared invisible de los tanques quitada (%d poligonos)", done);
 }
 /* exp144: reloj de la brujula (manecillas HH:MM:SS). El HUD (0x505016) pide la hora a 0x607ba0: en red
  * devuelve lo que le queda a la ronda (0 sin limite de tiempo: las tres manecillas en las 12); en la
@@ -1828,6 +1877,7 @@ static void __cdecl hkMsgSend(BYTE *m, int a, int b)
         else g_cutWatch = NULL;
     }
     if (coop) ready_tick();
+    if (coop) wall04b_tick();   /* exp180 */
     if (coop) resp_inv_tick();   /* exp155 */
     if (coop && g_intro.at && (int)(GetTickCount() - g_intro.at) >= 0) {
         g_intro.at = 0;
