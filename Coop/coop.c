@@ -25,7 +25,7 @@
 #include <share.h>
 #include "scopegen.h"
 
-#define COOP_VERSION "1.3-exp178"
+#define COOP_VERSION "1.3-exp179"
 static int g_objFrames, g_objRetried, g_objMk;
 static volatile DWORD g_gameTid;   /* hilo del juego (para F8) */
 static void *g_wallSeen[16];         /* muros del coop ya anotados */
@@ -760,29 +760,54 @@ static int same_operation(long a, long b)
     const char *x = mission_name(a), *y = mission_name(b);
     return x && y && !_strnicmp(x, "level", 5) && !_strnicmp(x, y, 7);
 }
+/* exp179: un arma de cada tipo. En red el juego pone un tope por tipo (0x511420) al sumar al inventario (0x512020),
+ * pero el coop se lo quita (0x51207a responde "no es en red") para poder llevar la municion de la campana, y
+ * entonces dar dos veces el mismo fusil deja dos. El tope vuelve solo para estos tipos, que en red valen 1:
+ * cuchillo, prismaticos, fusiles 19-21, pistolas, subfusiles, ametralladoras, Panzerschreck y manos vacias. */
+static int one_only(int t)
+{
+    return t == 12 || t == 17 || (t >= 19 && t <= 27) || t == 29 || t == 35;
+}
+__attribute__((used)) static int __cdecl inv_cap(int type)
+{
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET) return one_only(type);
+    return ((char (__cdecl *)(void))0x60d650)() != 0;
+}
+void inv_cap_stub(void);   /* 0x51207a: ebx = tipo de objeto */
+__asm__(".text\n_inv_cap_stub:\n\tpushl %ebx\n\tcall _inv_cap\n\taddl $4, %esp\n\tret\n");
+static int inv_count(BYTE *ws, int t) { return ((int (__fastcall *)(void *, void *, int))0x510fa0)(ws + 8, NULL, t); }
 static void carry_snapshot(void *actor, CarryInv *c)
 {
     BYTE *ws = actor && !IsBadReadPtr((BYTE *)actor + 0x1e8, 4) ? *(BYTE **)((BYTE *)actor + 0x1e8) : NULL;
     int t;
     memset(c, 0, sizeof *c);
     if (!ws || IsBadReadPtr(ws, 0xf0)) return;
-    for (t = 1; t < CARRY_TYPES; t++) c->n[t] = ((int (__fastcall *)(void *, void *, int))0x510fa0)(ws + 8, NULL, t);
+    for (t = 1; t < CARRY_TYPES; t++) {
+        c->n[t] = inv_count(ws, t);
+        if (one_only(t) && c->n[t] > 1) c->n[t] = 1;   /* exp179 */
+    }
     c->hand = ((int (__fastcall *)(void *))0x517ff0)(ws);
     c->valid = 1;
 }
-static void carry_give(void *actor, const CarryInv *c)
+/* exp179 (idea del usuario): se da solo lo que falte. Lo que el personaje ya lleva no se repite, y si ya lleva un
+ * fusil de francotirador (19-21) no entra otro distinto. Devuelve cuantos tipos se dieron. */
+static int carry_give(void *actor, const CarryInv *c)
 {
     BYTE *ws = *(BYTE **)((BYTE *)actor + 0x1e8);
     void **vt;
-    int t, given = 0;
-    if (!ws || IsBadReadPtr(ws, 0xf0)) return;
+    int t, now, given = 0, had = 0, sniper;
+    if (!ws || IsBadReadPtr(ws, 0xf0)) return 0;
     vt = *(void ***)ws;
+    sniper = inv_count(ws, 19) + inv_count(ws, 20) + inv_count(ws, 21);
     for (t = 1; t < CARRY_TYPES; t++) if (c->n[t] > 0) {
-        ((void (__fastcall *)(void *, void *, int, int, int, int))vt[4])(ws, NULL, t, c->n[t], t == c->hand ? 4 : -1, -1);
+        now = inv_count(ws, t);
+        if (now >= c->n[t] || (t >= 19 && t <= 21 && sniper)) { had++; continue; }
+        ((void (__fastcall *)(void *, void *, int, int, int, int))vt[4])(ws, NULL, t, c->n[t] - now, t == c->hand ? 4 : -1, -1);
         given++;
     }
-    logf_("equipo: personaje %p (jugador %d) recibe el equipo guardado (%d tipos, en la mano %d)",
-          actor, *(int *)((BYTE *)actor + 8), given, c->hand);
+    logf_("equipo: personaje %p (jugador %d) recibe el equipo guardado (%d tipos, %d ya los llevaba, en la mano %d)",
+          actor, *(int *)((BYTE *)actor + 8), given, had, c->hand);
+    return given;
 }
 /* llamado al cumplir o fallar la mision en el anfitrion, antes de pasar a la siguiente */
 static void carry_mission_end(int ok, long cur, long next)
@@ -852,21 +877,33 @@ static float actor_health(void *a)
     if (IsBadReadPtr(b + *(int *)(v + 8) + 0x30, 4)) return 0.f;
     return *(float *)(b + *(int *)(v + 8) + 0x30);
 }
-static void resp_inv_restore(void *actor, const CarryInv *c)
+/* exp179 (diagnostico, Log=1): el inventario del jugador de este PC (jugador local +0x34) se llena con los avisos del
+ * servidor; si no dice lo mismo que el del servidor durante 2 s, se anota que tipos difieren */
+static void inv_compare(void *actor)
 {
-    BYTE *ws = *(BYTE **)((BYTE *)actor + 0x1e8);
-    void **vt;
-    int t, given = 0, now;
-    if (!ws || IsBadReadPtr(ws, 0xf0)) return;
-    vt = *(void ***)ws;
-    for (t = 1; t < CARRY_TYPES; t++) {
-        now = ((int (__fastcall *)(void *, void *, int))0x510fa0)(ws + 8, NULL, t);
-        if (c->n[t] > now) {
-            ((void (__fastcall *)(void *, void *, int, int, int, int))vt[4])(ws, NULL, t, c->n[t] - now, t == c->hand ? 4 : -1, -1);
-            given++;
-        }
+    static DWORD lastSig, candSig;
+    static int logs, same;
+    BYTE *p = ((BYTE *(__cdecl *)(int))0x4a1660)(0), *a = (BYTE *)actor, *v, *ws, *lw;
+    char buf[300];
+    DWORD sig = 0;
+    int t, len = 0;
+    if (logs >= 40 || !p || IsBadReadPtr(p, 0x78) || IsBadReadPtr(a + 4, 4)) return;
+    v = *(BYTE **)(a + 4);
+    if (IsBadReadPtr(v, 12) || IsBadReadPtr(a + *(int *)(v + 4) + 8, 4) || *(DWORD *)(a + *(int *)(v + 4) + 8) != *(DWORD *)(p + 4)) return;
+    ws = *(BYTE **)(a + 0x1e8); lw = *(BYTE **)(p + 0x34);
+    if (!ws || !lw || IsBadReadPtr(ws, 0xf0) || IsBadReadPtr(lw, 0xf0)) return;
+    buf[0] = 0;
+    for (t = 1; t < 39; t++) {
+        int s = inv_count(ws, t), l = inv_count(lw, t);
+        if (s == l) continue;
+        sig = sig * 31 + t * 4099 + s * 67 + l;
+        if (len < (int)sizeof buf - 30) len += snprintf(buf + len, sizeof buf - len, " %d:%d/%d", t, s, l);
     }
-    logf_("equipo: personaje %p reaparecio; se le devolvieron %d tipos de objeto", actor, given);
+    if (sig != candSig) { candSig = sig; same = 0; return; }
+    if (++same < 2 || sig == lastSig) return;
+    lastSig = sig; logs++;
+    logf_(sig ? "equipo: el inventario de este PC no coincide con el del servidor (tipo:servidor/PC)%s"
+              : "equipo: el inventario de este PC vuelve a coincidir con el del servidor%s", buf);
 }
 static void resp_inv_tick(void)
 {
@@ -878,7 +915,7 @@ static void resp_inv_tick(void)
         if (a && g_respInv[i].restoreAt && (int)(GetTickCount() - g_respInv[i].restoreAt) >= 0) {
             g_respInv[i].restoreAt = 0;
             if (!IsBadReadPtr((BYTE *)a + 0x2e0, 4) && *(int *)((BYTE *)a + 0x2e0) == 2 && g_respInv[i].inv.valid)
-                resp_inv_restore(a, &g_respInv[i].inv);
+                carry_give(a, &g_respInv[i].inv);
         }
     }
     if (GetTickCount() - last < 1000) return;
@@ -889,22 +926,44 @@ static void resp_inv_tick(void)
         if (!a || IsBadReadPtr((BYTE *)a + 0x2e0, 4) || *(int *)((BYTE *)a + 0x2e0) != 2 || actor_health(a) <= 0.f) continue;
         k = resp_slot(a, 1);
         if (k >= 0 && !g_respInv[k].restoreAt) carry_snapshot(a, &g_respInv[k].inv);
+        if (g_log) inv_compare(a);   /* exp179 */
     }
 }
 /* exp156: al reaparecer el juego vuelve a dar el equipo de la mision (metodo +0x104 del personaje,
  * vtabla 0x7197f8 -> 0x56d4b0, desde 0x54c009: vacia el inventario con 0x5195e0 y lo llena). Si el
  * personaje ya tiene anotado lo que llevaba vivo, se vacia igual y se le da exactamente eso. */
+/* exp179: al empezar una mision de la misma operacion el personaje espera lo guardado hasta pasar a vivo
+ * (g_carryWait). Si la ronda empieza antes (1 -> 5, sin pasar por vivo), reaparecia aqui sin nada anotado: recibia el
+ * equipo de la mision y, al pasar a vivo, tambien lo guardado (el fusil duplicado, 42). Ahora se da lo guardado
+ * aqui mismo, una sola vez, y el equipo de la mision solo si no hay nada guardado. */
 static void __fastcall resp_loadout(void *actor)
 {
-    int k = actor ? resp_slot(actor, 0) : -1;
+    int k = actor ? resp_slot(actor, 0) : -1, i, wait = -1, slot;
     BYTE *ws = actor && !IsBadReadPtr((BYTE *)actor + 0x1e8, 4) ? *(BYTE **)((BYTE *)actor + 0x1e8) : NULL;
-    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && k >= 0 && g_respInv[k].inv.valid && ws &&
-        !IsBadReadPtr(ws, 0xf0)) {
-        ((void (__fastcall *)(void *))0x5195e0)(ws);
-        carry_give(actor, &g_respInv[k].inv);
-        g_respInv[k].restoreAt = 0;
-        logf_("equipo: personaje %p reaparecio con lo que llevaba (no con el equipo de la mision)", actor);
-        return;
+    if (g_online && *(DWORD *)ADDR_MODE_CURRENT == MODE_COOP_NET && ws && !IsBadReadPtr(ws, 0xf0)) {
+        const CarryInv *src = NULL;
+        const char *why = "";
+        CarryInv c;
+        slot = *(int *)((BYTE *)actor + 8);
+        if (slot < 0 || slot >= 4) slot = -1;
+        for (i = 0; i < 8; i++) if (g_carryWait[i] == actor) { wait = i; g_carryWait[i] = NULL; }
+        if (wait >= 0 && slot >= 0 && g_carry.p[slot].valid) {
+            src = &g_carry.p[slot]; why = "con lo guardado de la mision anterior, sin el equipo de la mision (la ronda empezo antes de darselo)";
+        } else if (k >= 0 && g_respInv[k].inv.valid) {
+            src = &g_respInv[k].inv; why = "con lo que llevaba (no con el equipo de la mision)";
+        } else if (g_lvlStartOk && slot >= 0 && g_lvlStart[slot].valid) {
+            src = &g_lvlStart[slot]; why = "con lo guardado de la mision anterior (murio antes de anotar lo que llevaba)";
+        }
+        if (src) {
+            c = *src;
+            ((void (__fastcall *)(void *))0x5195e0)(ws);
+            carry_give(actor, &c);
+            k = resp_slot(actor, 1);
+            if (k >= 0) { g_respInv[k].inv = c; g_respInv[k].restoreAt = 0; }
+            logf_("equipo: personaje %p reaparecio %s", actor, why);
+            return;
+        }
+        logf_("equipo: personaje %p reaparecio sin nada guardado: equipo de la mision", actor);
     }
     ((void (__fastcall *)(void *))0x56d4b0)(actor);
 }
@@ -4059,7 +4118,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                         0x4a6fe8,                       /* reloj de la mision */
                         0x5e4a3d,                       /* gestor de acciones (cargar cuerpos, etc.) */
                         0x5940a3,                       /* disparadores aleatorios de la mision */
-                        0x51207a,                       /* inventario */
+                        /* 0x51207a (inventario): exp179, ver inv_cap */
                         0x56d4c8,                       /* equipo inicial: el de campana segun la mision, no el de DM */
                         0x5f8b65,                       /* director de cadaveres: en red ningun cuerpo esta "libre" para cargarlo (jugadores y NPC) */
                         /* TNT (objeto 0xf): en red es una "mina de proximidad" que solo se lanza (F5, exp84) */
@@ -4097,6 +4156,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
                     };
                     int k;
                     for (k = 0; k < (int)(sizeof sites / sizeof sites[0]); k++) patch_call(sites[k], (void *)spawn_isnet);
+                    patch_call(0x51207a, (void *)inv_cap_stub);   /* exp179: inventario sin topes de red, salvo un arma por tipo */
                     /* objetos recogibles: en red, los del nivel no se destruyen al recogerlos sino que
                      * reaparecen al rato (0x57d7d8 al recoger, 0x57d0a3 cuenta atras, 0x57dda2 tiempo al
                      * crearlos). ReaparicionObjetos=0 los deja como en la campana. */
